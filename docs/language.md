@@ -37,6 +37,9 @@ gpu call fn name(...)                        // a real call instead of inlining 
 gpu overlay fn name(...)                     // code loaded from DRAM when called (Tom only)
 ```
 
+Overlays share one place in Tom's RAM. **An overlay cannot call another overlay**: call them one after the other from
+`main` or from a normal function. Switching costs about 2.6 cycles per longword; calling the same one again is free.
+
 - `gpu fn main()` and `dsp fn dsp_main()` without arguments are the entry points of a program.
 - Functions call each other; calls are inlined unless declared `call` or `overlay`. No recursion. A function cannot
   call a function of the other processor directly: use `start`/`finish` (below).
@@ -106,8 +109,9 @@ screen scr: 320 x 240 rgb16 sprites 8;     // with 1 to 62 sprites on top
 ```
 
 - `scr` is the frame buffer in main memory (16 bits per pixel; `rgb16`: red bits 15..11, blue 10..6, green 5..0;
-  or `cry16`). `scr_ctl` holds control words: `[0]` the buffer to show (double), `[1]` pictures shown so far,
-  `[2]` the buffer shown now, `[4]` and `[5]` the joypads.
+  or `cry16`). `scr_ctl` holds control words: `[0]` the buffer to show (double), `[1]` the TV pictures since the
+  start (60 per second on NTSC, it goes on counting when the game is slower or a buffer stays),
+   `[2]` the buffer shown now, `[4]` and `[5]` the joypads.
 - `frame { ... }` in `gpu fn main` is the game loop: one pass per picture (60 per second on NTSC); `frame 2 { }` one
   pass per two pictures. `break` leaves it. The build prints how much of the picture time a pass takes.
 - `sprite(i, image, w, h, x, y)` shows sprite i (16-bit pixels, `w` a multiple of 4, pixel 0 transparent, a higher
@@ -141,7 +145,7 @@ voice_off(v);
 ```
 
 `step` is the pitch in 16.16 (`$10000` = the mixer's rate; jagsnd.py prints the step that plays a sound at its own
-pitch), `vol` is 8.8 (256 = full). Jerry runs the mixer by himself; `snd_blocks[0]` counts the mixed blocks.
+pitch; `tools/jagnote.py` turns notes into steps), `vol` is 8.8 (256 = full). Jerry runs the mixer by himself; `snd_blocks[0]` counts the mixed blocks.
 
 ## Work for Jerry: `start` and `finish`
 
@@ -171,6 +175,25 @@ jagcc knows the measured traps of the Jaguar and works around them: Jerry never 
 would hang), a store by Jerry to main memory is followed by a read of his own RAM, Tom waits between reads of
 Jerry's RAM in a loop so the 68000 still gets the bus, the multiply-accumulate chain stays unbroken. When something
 cannot be made safe, the build stops with an error that names the rule.
+
+What is left for you, next to the errata checklist for assembler programmers:
+
+| Errata checklist | In jc |
+|---|---|
+| Code with branches in local RAM, delay slots, `move` after a computed result (bug 13), two divides in a row (bug 25), the MAC chain, Jerry's stores | done by jagcc |
+| No `LOADP`/`STOREP`, no `BUSHI`, no `DMAEN` | jagcc never uses them |
+| `A1_CLIP`, `B_COUNT`, `DSTEN` with a Z test, no phrase blits below 8 bits | done in the `blit_...` functions |
+| Two object lists, rewritten every picture | done by `screen` |
+| Registers and Tom's and Jerry's RAM at the start | `jc_init` sets what it uses; `data` starts with the values you give (0 without) |
+| Pointers to hardware (`*io u32 = $F0...`) | **check yourself**: jagcc does not know what your own register writes do |
+| Waiting for another processor in your own loop | **check yourself**: leave the bus some time, do not poll `B_CMD` from Jerry |
+| A `double` screen | **check yourself**: wait until `scr_ctl[2]` shows your buffer before you draw into the other one |
+| Cartridge data during the game | **check yourself**: read it only with `blit_copy`, not with pointers from Tom |
+| Your own 68000 code (C or assembler) | **check yourself**: no `clr.l` on `$Fxxxxx`, no cartridge reads during the game |
+| Timing, hangs, flicker | **check on a console**: an emulator does not show all of it |
+
+`jagrun GAME.cof --frames 600 --audit` looks for several of these while the game runs; a jc program without register
+pointers of its own should report no finding.
 
 ## Calling jc from C or assembler
 

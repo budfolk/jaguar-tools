@@ -90,7 +90,7 @@ Pointers from numbers: `let p: *io u32 = $F1A148;` (L_I2S/R_I2S).
 
 Video output (docs/program-build.md): `screen scr: 320 x 240 rgb16 double;` creates `scr` (frame buffer in
 DRAM, 16 bits per pixel, two buffers back to back) and `scr_ctl`: `scr_ctl[0] = b;` shows buffer b from the next
-frame on, `scr_ctl[1]` counts the buffer flips, `scr_ctl[2]` is the buffer the OP shows from now on (wait for it,
+frame on, `scr_ctl[1]` counts the TV pictures since the start (60 per second on NTSC, also without a flip), `scr_ctl[2]` is the buffer the OP shows from now on (wait for it,
 then the other one is free). Color mode `rgb16` (red 15..11, blue 10..6, green 5..0) or `cry16`.
 
 Joypads: `pad(0)` and `pad(1)` return the state of pad 1 and pad 2 as a bit mask: `PAD_UP`, `PAD_DOWN`,

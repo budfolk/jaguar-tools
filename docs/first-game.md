@@ -70,9 +70,14 @@ it in MiSTer's Jaguar core. On a Skunkboard, upload `build\game.cof` with jcp. T
 
 ## 5. When something is wrong
 
+- The build prints how much of Tom's 4 KB and Jerry's 8 KB is used. When Tom's RAM is full, make rarely used parts
+  `gpu overlay fn` ([language.md](language.md)).
+- `python playtest.py` plays the game without a window: a small bot reads the game's data, presses the buttons and
+  checks the score. Change it along with your game.
 - `build.bat test` runs 300 pictures without a window and saves the last one as `build\shot.png`.
 - `bin\jagrun.exe build\game.cof --frames 600 --advise` tells you what slows the game down and what a change
   would gain.
+- `bin\jagrun.exe build\game.cof --frames 600 --audit` looks for traps of the real console.
 - `bin\jagrun.exe build\game.cof --agent` is a debugger session on the command line (breakpoints with jc names and
   source lines, memory, registers, screenshots), also for AI agents: [agent.md](agent.md).
 - The emulator reports the Jaguar's hardware bugs it sees (with `--dev`): the console would hang or draw wrong

@@ -99,7 +99,7 @@ Examples:
 | `--ppcmp FILE.i` | Compare the preprocessor tokens with a `gcc -E` output. |
 | other `-options` | gcc switches (`-O2`, `-m68000`, `-f...`) are accepted and ignored. |
 
-Environment variables `JAGC_NO...=1` switch single optimisations off ([jagc.md](jagc.md)).
+Environment variables `JAGC_NO...=1` switch single optimisations off.
 Example: `jagc -S -Isrc -DSOUND=1 game.c -o game.s`, then `jagasm -fb -4 +oall -o game.o game.s`. A whole program with
 start code and runtime: `python tools/cbuild.py game.c --run` ([program-build.md](program-build.md), C programs).
 
@@ -122,6 +122,7 @@ known one: `game.jc:12: unknown name PAD_LFT`, `    did you mean PAD_LEFT?`.
 | `python tools/cofcart.py PROGRAM.cof [-o OUT.j64]` | cartridge image with a signed boot block from any `.cof` |
 | `python tools/jagimg.py PICTURE.png [--format rgb16\|cry16\|clut8] [--lang jc\|c\|asm\|bin]` | picture converter: 16-bit RGB, 16-bit CRY or 8-bit palette, as jc data, C array, assembler table or raw file; transparent pixels become 0 |
 | `python tools/jagsnd.py SOUND.wav [--rate HZ] [--format s16\|u8] [--lang jc\|c\|asm\|bin]` | sound converter: mono, new rate, 16 or 8 bit; prints the pitch step for jc's `play` |
+| `python tools/jagnote.py TUNE.txt [--lang jc]` | music: notes (`C4:2 E4 G4:4 -`) to pitch steps and lengths for jc's `play`, with a player in jc |
 | `python tools/framecheck.py GAME.jc` | frame budget: jagcc's prediction against jagrun |
 | `python tools/speedcheck.py [--md]` | the same two jobs in C on the 68000 and jc on Tom, cycles from jagrun's profile |
 | `python tools/optcheck.py` | checks a `jagasm --opt` result |

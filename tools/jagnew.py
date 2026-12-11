@@ -14,12 +14,14 @@ The project:
                                there becomes jc data with the file's name on each build
   build.py                     python build.py [build|run|cart|test|clean]
   build.bat, build.sh          the same: build.bat run
+  playtest.py                  (jc) a bot that plays the game without a window and checks it
   README.md                    these commands
 
 build.py finds the tools through JAGTOOLS (the jaguar-tools folder) or the folder jagnew.py was started from.
 """
 import argparse
 import math
+import os
 import shutil
 import struct
 import sys
@@ -39,7 +41,8 @@ python build.py cart     build build/{name}.j64, a cartridge image for GameDrive
 python build.py test     build and run 300 fields headless in jagrun, holding right on the pad from field 60:
                          build/shot.png is the last picture, the result block is printed
 python build.py clean    remove build/
-The tools: JAGTOOLS (the jaguar-tools folder), else {tools!r}.
+The tools: JAGTOOLS (the jaguar-tools folder), else the folder they were in, else a jaguar-tools folder next to or
+above the project.
 """
 import os
 import shutil
@@ -50,8 +53,23 @@ from pathlib import Path
 LANG = {lang!r}
 NAME = {name!r}
 P = Path(__file__).resolve().parent
-TOOLS = Path(os.environ.get("JAGTOOLS", {tools!r}))
 B = P / "build"
+
+
+def find_tools():
+    """The jaguar-tools folder: JAGTOOLS, where it was at the start, the same place seen from this project (both moved
+    together), a jaguar-tools folder next to or above the project, or the one whose bin is in PATH."""
+    cand = [os.environ.get("JAGTOOLS"), {tools!r}, {rel!r} and P / {rel!r}]
+    cand += [d / "jaguar-tools" for d in [P, *P.parents]]
+    w = shutil.which("jagcc")
+    cand += [Path(w).resolve().parent.parent] if w else []
+    for c in cand:
+        if c and (Path(c) / "tools" / "jcbuild.py").is_file():
+            return Path(c).resolve()
+    sys.exit("jaguar-tools folder not found: set JAGTOOLS to it, or put it next to this project")
+
+
+TOOLS = find_tools()
 
 
 def tool(name):
@@ -145,6 +163,8 @@ multiple of 4 pixels). Transparent pixels stay transparent. Sounds: WAV, any rat
 A new file `assets\\boom.wav` becomes the data `boom` with the length `boom_len` on the next build.
 
 The language and the tools: `docs/first-game.md` and `docs/language.md` in the jaguar-tools folder.
+{bot}
+Made with the help of Budfolk's Atari Jaguar Almanac (https://atari-jaguar.com).
 '''
 
 # VS Code: Ctrl+Shift+B builds; jagcc's and jagc's messages (FILE:LINE: text) go to the Problems panel
@@ -172,6 +192,12 @@ FILES = {
     "c": "`main.c` is the game logic on the 68000. `gfx.jc` sets up the screen, the sprites and the sound and has "
          "small functions that Tom runs for main.c (`clear`, `show`, `beep`); `build\\gfx.h` tells C their "
          "addresses.",
+}
+
+
+BOT = {
+    "jc": "\n`python playtest.py` (after `build.bat`) lets a small bot play the game without a window and checks the score.\n",
+    "c": "",
 }
 
 
@@ -243,13 +269,17 @@ def main():
     jagimg.write_png(p / "assets" / "star.png", *star())
     blip(p / "assets" / "blip.wav")
     out = name if a.lang == "c" else "game"
-    (p / "build.py").write_text(BUILD_PY.format(lang=a.lang, name=name, tools=str(ROOT)), encoding="utf-8",
+    try:
+        rel = Path(os.path.relpath(ROOT, p)).as_posix()
+    except ValueError:                  # another drive
+        rel = ""
+    (p / "build.py").write_text(BUILD_PY.format(lang=a.lang, name=name, tools=str(ROOT), rel=rel), encoding="utf-8",
                                 newline="\n")
     (p / "build.bat").write_text('@echo off\r\npython "%~dp0build.py" %*\r\n', encoding="ascii", newline="")
     (p / "build.sh").write_text('#!/bin/sh\nexec python3 "$(dirname "$0")/build.py" "$@"\n', encoding="ascii",
                                 newline="\n")
     what = "game in jc" if a.lang == "jc" else "game logic in C, picture and sound in jc"
-    (p / "README.md").write_text(README.format(name=name, what=what, out=out, files=FILES[a.lang]),
+    (p / "README.md").write_text(README.format(name=name, what=what, out=out, files=FILES[a.lang], bot=BOT[a.lang]),
                                  encoding="utf-8", newline="\n")
     (p / ".gitignore").write_text("build/\n", encoding="ascii")
     (p / ".vscode").mkdir()

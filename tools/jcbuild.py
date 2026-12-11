@@ -107,6 +107,11 @@ def main():
     objs = extra + [obj] if a.lib else [obj] + extra
     run([link, "-a", "4000", "x", "x", "-rq", "-w", "-e", "-o", cof] + objs)
     print(f"built: {cof}")
+    # local RAM: the 4 KB of Tom and 8 KB of Jerry are the scarce memory of a jc program
+    for m in re.finditer(r"^(Tom|Jerry): image \$\w+ to \$\w+ \((\d+) bytes, (\d+) free\)",
+                         base.with_suffix(".map").read_text(encoding="utf-8"), re.M):
+        used, left = int(m.group(2)), int(m.group(3))
+        print(f"{m.group(1)}'s local RAM: {used} of {used + left} bytes used ({100 * used // (used + left)} %), {left} free")
     if a.cart:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from cofcart import make_cart

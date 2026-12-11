@@ -15,6 +15,7 @@ const STARS = 6;
 const SHIP_Y = 208;
 
 struct Star { x: i32, y: i32, dy: i32 }
+data seen: local i32[2];                  // ship and score, for playtest.py (look at them in the debugger, too)
 data stars: local Star[6];                // in Tom's own RAM: no bus traffic
 
 gpu fn main() -> u32 {
@@ -53,6 +54,8 @@ gpu fn main() -> u32 {
             sprite(1 + i, star, 16, 16, sx, sy);
         }
         sprite(0, ship, 16, 16, x, SHIP_Y);
+        seen[0] = x;
+        seen[1] = score;
     }
     return score;
 }

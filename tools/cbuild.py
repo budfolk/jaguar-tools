@@ -67,6 +67,14 @@ def run(cmd, cwd=None, timeout=600):
     return r.stdout
 
 
+def show_ram(mapfile):
+    """Local RAM of Tom and Jerry in use, from jagcc's address list."""
+    for m in re.finditer(r"^(Tom|Jerry): image \$\w+ to \$\w+ \((\d+) bytes, (\d+) free\)",
+                         mapfile.read_text(encoding="utf-8"), re.M):
+        used, left = int(m.group(2)), int(m.group(3))
+        print(f"{m.group(1)}'s local RAM: {used} of {used + left} bytes used ({100 * used // (used + left)} %), {left} free")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Build a C program for the Jaguar's 68000 with jagc into a .cof")
     ap.add_argument("src", nargs="+")
@@ -123,6 +131,8 @@ def main():
     objs = [rt["crt0"]] + user + [rt["libc"], rt["rt32"], rt["rt64"], rt["end"]]
     run([link, "-a", "4000", "x", "x", "-rq", "-w", "-e", "-o", cof] + objs)
     print(f"built: {cof}")
+    for s in jcs:  # local RAM of Tom and Jerry used by the jc functions
+        show_ram((out / s.stem).with_suffix(".map"))
     if a.cart:
         from cofcart import make_cart
         make_cart(cof)

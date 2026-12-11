@@ -445,6 +445,7 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
 
     // with jobs for Jerry first Jerry's image, so that the simulator computes Tom's main with Jerry's runs
     const bool jobs_first = !u.jobs.empty() && has_gpu && has_dsp;
+    uint32_t ram_limit[2] = {};  // Tom, Jerry: end of the local RAM a program may use
     const std::vector<Cpu> order = jobs_first ? std::vector<Cpu>{Cpu::Dsp, Cpu::Gpu} : std::vector<Cpu>{Cpu::Gpu, Cpu::Dsp};
     for (Cpu cpu : order) {
         if (!(cpu == Cpu::Gpu ? has_gpu : has_dsp)) continue;
@@ -591,6 +592,7 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
         p.label("jc_end_" + T);
         p.assign();
         const uint32_t limit = isr.empty() ? ci.mbox : ci.mbox - 16;  // 16 bytes of interrupt stack below the mailbox
+        ram_limit[cpu == Cpu::Dsp] = limit;
         if (p.end > limit) {
             char m[160];
             std::snprintf(m, sizeof m, "%s image too large: %u bytes, free up to the mailbox %u", T.c_str(),
@@ -726,7 +728,9 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
              "\t.dc.l\tjc_result\n"
              "jc_boot:\n"
              "\tmove.w\t#$2700,sr\n"
-             "\tlea\tjc_stack_top,sp\n";
+             "\tlea\tjc_stack_top,sp\n"
+             "\tmoveq\t#7,d0\t; eight zero arguments: the starts below copy nine longwords from the stack to the mailbox\n"
+             ".jc_sz:\n\tclr.l\t-(sp)\n\tdbra\td0,.jc_sz\n";
         // Measurement version: output through the Skunkboard console (skunk.s is linked in)
         if (u.frame_meter) s << "\t.extern\tskunkRESET\n\t.extern\tskunkNOP\n\t.extern\tskunkCONSOLEWRITE\n\t.extern\tskunkCONSOLECLOSE\n";
         if (u.frame_meter) s << "\tjsr\tskunkRESET\n\tjsr\tskunkNOP\n\tjsr\tskunkNOP\n";
@@ -887,11 +891,12 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
          "\tori.l\t#$10000,d2\n"
          "\tmove.l\ta1,$F02200\t; A1_BASE\n"
          "\tmove.l\t#$4828,$F02204\t; A1_FLAGS: PITCH1, 32 bits, width 512, phrases\n"
-         "\tclr.l\t$F02208\n"
-         "\tclr.l\t$F0220C\n"
-         "\tclr.l\t$F02218\n"
-         "\tclr.l\t$F02268\t; B_PATD\n"
-         "\tclr.l\t$F0226C\n"
+         "\tsuba.l\ta0,a0\t; 0 for the blitter registers (no clr.l on $Fxxxxx: the 68000 reads first)\n"
+         "\tmove.l\ta0,$F02208\n"
+         "\tmove.l\ta0,$F0220C\n"
+         "\tmove.l\ta0,$F02218\n"
+         "\tmove.l\ta0,$F02268\t; B_PATD\n"
+         "\tmove.l\ta0,$F0226C\n"
          "\tmove.l\td2,$F0223C\t; B_COUNT: one line\n"
          "\tmove.l\t#$10000,$F02238\t; B_CMD: PATDSEL\n"
          "\tlsl.l\t#2,d0\n"
@@ -983,7 +988,7 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
         h << "uint32_t jc_" << t << "_call(uint32_t fn, ...);\nvoid jc_" << t << "_start(uint32_t fn, ...);\nuint32_t jc_"
           << t << "_wait(void);\n";
         m << (p.cpu == Cpu::Gpu ? "Tom" : "Jerry") << ": image " << hx(p.org) << " to " << hx(p.end) << " ("
-          << p.end - p.org << " bytes), mailbox " << hx(p.cpu == Cpu::Gpu ? kMboxGpu : kMboxDsp) << "\n";
+          << p.end - p.org << " bytes, " << ram_limit[p.cpu == Cpu::Dsp] - p.end << " free), mailbox " << hx(p.cpu == Cpu::Gpu ? kMboxGpu : kMboxDsp) << "\n";
         for (const Compiled& c : fs)
             if (c.src->cpu == p.cpu) {
                 h << "#define JC_" << T << "_" << c.src->name << " 0x" << std::hex << std::uppercase

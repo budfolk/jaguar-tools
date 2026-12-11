@@ -24,6 +24,10 @@ c_start:
 c_boot:
 	move.w	#$2700,sr
 	lea	$200000,sp		; top of the 2 MB DRAM; the stack grows down
+	moveq	#7,d0		; jc_gpu_call always copies eight arguments from the stack: zeros above main
+.c_zero:
+	clr.l	-(sp)
+	dbra	d0,.c_zero
 	move.l	#0,$F02114		; G_CTRL: stop Tom (no clr.l on $Fxxxxx: the 68000 reads first)
 	move.l	#0,$F1A114		; D_CTRL: stop Jerry
 	lea	c_bss_start,a0
