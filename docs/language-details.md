@@ -1,0 +1,461 @@
+# jc in depth: compiler behaviour, costs and measurements
+
+The short reference is [language.md](language.md); this file has the details behind it: what the compiler does with
+the code, what each feature costs in cycles and how the predictions compare with jagrun and the console.
+Paths such as `tools/...`, `examples/...` and `docs/...` are relative to the compiler folder (the root of the
+tools package). `tests/...` are test programs in the source repository; the timing
+model is based on measurements on a real console.
+
+```
+gpu fn name(a: u32, p: *local i32) -> u32 { ... }   // Tom; dsp fn for Jerry
+var x: u32 = 0;   let k = 5;                         // types u32, i32, bool, *local|dram|io u32|i32
+if c { } else { }   while c { }   for i in a..b { }   break; continue; return x;
+x += y;  x >>= 1;  *p = v;  p[i]  (pointers in bytes: p += 4)
+data feld: local u32[16] = { ... };                   // local RAM
+data gross: dram u32[600];                             // DRAM, fixed address from $100000
+test f(args) == wert;                                  // acceptance and prediction run
+```
+
+Built-ins: `sat8 sat16 sat24` (Tom; on silicon `sat8` ignores bits 16..23, clear them first or use `sat16` first), `sat16s sat32s mirror` (Jerry), `abs normi mul16 imul16`.
+Rejected with an explanation: 32x32 multiplication (no instruction), signed `%`,
+signed comparisons go through `xor $80000000` (no overflow flag).
+
+Options: `-o X.s`, `--jdb X.jdb`, `--report X.md`, `--harness PREFIX`, `--no-sched`, `--no-hoist`, `--no-jumpreg`, `--no-reuse`,
+`--no-induce`, `--unroll`, `--no-auto` (variant selection off);
+`jagcc annotate X.jdb < trace`.
+
+Memory: `*dram` and `*io` pointers read and write over the bus. A STORE by Jerry to external memory is
+automatically followed by a load from Jerry's own RAM. Jerry must not read the
+cartridge; the simulator aborts in that case (the console hangs). A `test` must finish 256 iterations before half-line
+520, otherwise jagcc reports the error with the cycle count.
+
+Arithmetic:
+- `mac(a0, b0, a1, b1, ...)`: sum of signed 16 x 16 products via the MAC chain `imultn, imacn..., resmac`
+  (3x3 corner in 21.5 instead of 43.5 cycles). Only the lower 16 bits count. Tom computes 32 bits, Jerry
+  40 bits (the result is the lower 32). The chain stays unbroken; otherwise the simulator reports a hardware error.
+- Signed `/`: `abs`, `div`, sign without a branch (32 cycles); by a power of two only a shift with
+  rounding toward zero (5 instructions).
+- Unsigned `%`: remainder from REMAIN (`G_REMAIN`/`D_REMAIN`), read only after the quotient (measured on silicon).
+
+Functions: jc functions call each other (`let y = clampi(x, 0, 319);`, also as a statement without a result). The
+call is inlined, constant arguments are substituted. Not allowed: recursion, calling a function of
+the other processor.
+
+Real calls: `gpu call fn name(...)` is not inlined but called
+(`movei #name,r29; move pc,r30; jump T,(r29); addqt #6,r30`, return with `jump T,(r30)`). Arguments in r0.., result in
+r0. After compiling the callee, the caller knows which registers it overwrites and keeps its own values in other
+registers across the call or spills them to local RAM. Worth it for large, frequently called functions to save local
+RAM: a call costs about 20 cycles (tests/ruf.jc). Recursion, also across several functions, is an error. Values that
+live across a call are spilled to bank 1 by jagcc: every function gets its own area there, callees below,
+callers above.
+
+Overlays (Tom only): `gpu overlay fn name(...)` is a real call whose code does not stay in
+local RAM. All overlays share one area behind the fixed code (as large as the largest one); their images lie in DRAM
+behind the data. Before every call the caller checks the word `jc_ovl_cur`: if another overlay is in the area, the
+blitter copies the image through the write mirror (2.56 cycles per long word) and Tom waits. Calling the
+same overlay several times in a row loads it only on the first call. An overlay does not call an overlay, a `test`
+calls an overlay only through a caller; Jerry has no overlays (he does not drive the blitter, JERRY-BUG 3).
+
+Blitter (Tom only):
+- `blit_copy(dest, src, n)`: copy n long words (n even, 2 to 65534; addresses aligned to 8 bytes, `data` is aligned
+  accordingly). Starts the blit and returns immediately; a destination in Tom's RAM is written through the write
+  mirror +$8000. Source and destination: DRAM, cartridge (source only), Tom's RAM, Jerry's RAM.
+- `blit_fill(dest, n, value)`: fill n long words with `value`, in DRAM or in Tom's RAM (`*local`, through the write
+  mirror +$8000, 1.02 cycles per long word).
+- `blit_wait()`: wait until the blitter is idle. Every blit waits by itself first; the test harness waits after every
+  test.
+
+Spans on images (one line per call, destination in DRAM, `image` aligned to 8 bytes, `width` a
+blitter width such as 64, 256, 320; positions in pixels):
+- `blit_span(image, width, depth, x, y, n, color)`: fill n pixels from (x, y); depth 16 (via A1) or 8 / 32 (via A2).
+- `blit_gouraud(image, width, x, y, n, color, i, di)`: 16-bit CRY, upper byte from `color`, intensity i (16.16) rises
+  by di per pixel and saturates at 0 and 255.
+- `blit_zspan(image, width, x, y, n, color, i, di, z, dz)`: like blit_gouraud with a Z buffer (16 bits, z and dz
+  16.16); pixel and Z phrases alternate in the image (PITCH2, ZOFFS1), a more distant point is left unchanged
+  (ZMODEGT).
+- `blit_tex(image, width, depth, x, y, n, tex, twidth, u, v, du, dv)`: affine texture line in pixel mode, u/v and
+  du/dv in 16.16; texture in DRAM, cartridge or Jerry's RAM (11.20 / 8.16 / 9.19 cycles per pixel).
+- `blit_sprite(image, width, depth, x, y, src, swidth, sx, sy, n[, key])`: copy of one line from a source image (8, 16,
+  32 bits, same position within the phrase as the destination); with a key, pixels equal to the key are left unchanged
+  (DCOMPEN with DSTEN, 1.68 / 3.33 cycles per pixel at 8 / 16 bits).
+
+Programs (docs/program-build.md): `gpu fn main()` and `dsp fn dsp_main()`
+without arguments are the entry points of a program (`--build`). Local data lives in the RAM of the processor whose
+functions use it; the same local data on both processors is an error.
+
+Interrupts: `gpu irq pit 2000 fn tick() { ... }`, `dsp irq i2s 22050 fn tone() { ... }`. Sources
+on Tom: cpu, dsp, pit, op, blitter; on Jerry: cpu, i2s, timer1, timer2, ext0, ext1. For pit/timer1/timer2 the number
+is the period in system cycles, for i2s the sample rate. Handlers have no arguments and no result, no DIV, no MAC.
+Pointers from numbers: `let p: *io u32 = $F1A148;` (L_I2S/R_I2S).
+
+Video output (docs/program-build.md): `screen scr: 320 x 240 rgb16 double;` creates `scr` (frame buffer in
+DRAM, 16 bits per pixel, two buffers back to back) and `scr_ctl`: `scr_ctl[0] = b;` shows buffer b from the next
+frame on, `scr_ctl[1]` counts the buffer flips, `scr_ctl[2]` is the buffer the OP shows from now on (wait for it,
+then the other one is free). Color mode `rgb16` (red 15..11, blue 10..6, green 5..0) or `cry16`.
+
+Joypads: `pad(0)` and `pad(1)` return the state of pad 1 and pad 2 as a bit mask: `PAD_UP`, `PAD_DOWN`,
+`PAD_LEFT`, `PAD_RIGHT`, `PAD_A`, `PAD_B`, `PAD_C`, `PAD_OPTION`, `PAD_PAUSE`, `PAD_0` to `PAD_9`, `PAD_STAR`,
+`PAD_HASH` (a set bit means pressed). Needs a `screen`: the 68000 reads both pads once per field in the vertical
+blank and stores them in `scr_ctl[4]` and `[5]`; `pad(n)` is one DRAM load (about 10 cycles), so read it once per
+frame into a `let` and test the bits there. The scan code is only built into programs that use `pad`. Example:
+`examples/pad.jc`; in jagrun hold keys with `--pad 5:right+a` or the agent command `pad right+a`.
+
+Sprites: `screen scr: 320 x 240 rgb16 sprites 8;` adds up to 8 Object Processor sprites above the frame
+buffer (1 to 62). `sprite(i, image, w, h, x, y)` sets sprite i: `image` is DRAM data with 16 bits per pixel, `w` a
+multiple of 4 pixels, pixel value 0 is transparent, a higher i is in front; x and y are signed screen positions, the
+sprite is clipped at all four edges and switched off when it is outside. `sprite_off(i)` hides it. i must be below
+the count. Nothing is drawn or erased: Tom writes a template of four longwords into `scr_spr` (about 136 cycles per
+call with a variable position), the 68000 copies the templates into the object list in every vertical blank (134
+68000 cycles per sprite). A sprite keeps its place until the next `sprite` call. The map file and `--advise` show the
+Object Processor time per display line against its budget of about 1610 cycles. Example: `examples/sprites.jc`.
+Not yet: scaled sprites, other depths than 16 bits, sorting by y for long lists (every sprite of the list costs up to 5
+cycles on every line it does not cover).
+
+Game loop and frame budget: `frame { ... }` in `gpu fn main` is the game loop. One pass per field (60 Hz
+NTSC); `frame 2 { ... }` one pass per two fields (1 to 8). At the end of a pass it waits for the vertical blank; with
+a `double` screen it also waits until the buffer requested in `scr_ctl[0]` is shown, so write `scr_ctl[0] = b;` at
+the end of the pass and draw into the other buffer next. `break` leaves the loop. One `frame` per program, needs a
+`screen`. The build simulates the first 8 passes and prints the frame budget (also in the map file): cycles per pass,
+the same with the Object Processor's share of the bus, percent of the field time, waits for the bus, blitter time,
+the most expensive source line, and a warning when the slowest pass does not fit. `tools/framecheck.py X.jc`
+measures the same passes in jagrun. The Object Processor's share counts only for the part of a pass that lies
+in display lines (a pass starts with the vertical blank, 7.5 lines before the picture). Against the console (cycles
+per pass): framelocal in DRAM 1795 predicted, 1793 measured; pad.jc 45201 and 46178 (-2.1 %); sprites.jc
+1579 and 1646 (-4.1 %). While Tom runs, the 68000 of a program with `screen` sleeps in `stop`. The simulator counts fields like the
+vertical blank, so a program that waits on `scr_ctl[1]` or `[2]` and returns gets a prediction as well.
+
+Fixed point 16.16: `fxmul(a, b)` (full precision, 37.5 cycles) and `fxdiv(a, b)` (16.16 mode of the
+divider, signed about 32 cycles), both `i32`, rounding toward zero. A function with `fxdiv` sets DIVCTRL at the start
+and resets it before every return; `/` and `%` must not appear in the same function then. Cheaper when one factor fits
+in 16 bits: `imul16` (1 to 2 cycles).
+
+Advisor: `jagcc X.jc --advise X.md` (profiles, what-if) and `--local NAME` (DRAM data into local RAM).
+
+Register pressure: when more values are live at the same time than r0..r19 can hold, jagcc spills the cheapest
+ones itself (weight 8 per loop depth): constants (movei/moveq) are reloaded before use, other values go to the other
+register bank (moveta/movefa, 2 cycles each, up to 32 values) or, when interrupt handlers run on the core or the bank
+is full, to local RAM behind the function (movei + store/load). The report lists every spill.
+`JC_SPILL=ram` forces local RAM (test aid), `JC_SPILLDBG=1` shows the chosen values.
+
+Base registers: in the variant "with base register", jagcc puts up to two read-only pointers or local data
+arrays with several constant indices (`m[0]`..`m[32]`) into r14/r15 and accesses them with `load (r14+n)`. Variant
+selection takes this only when it saves cycles across the test lines.
+
+Size budget: `--budget-gpu N` / `--budget-dsp N` limits the bytes of a core's functions. jagcc then swaps
+variants (unrolled -> basic form -> small) where each byte saved costs the fewest cycles, and lists every swap.
+`--build` does this by itself when the image does not fit into local RAM.
+
+Structs and constants:
+```
+const N = 4;   const START = 100 + N * 2;            // numbers, consts, sizeof, + - * << >> & |
+struct Point { x: i32, y: i32, farbe: u32 }          // fields u32 or i32, one long word each, in source order
+data hero: local Point = { 10, -20, 3 };             // one struct; initial values flat
+data enemies: dram Point[N];                          // array of structs
+gpu fn f(p: *dram Point, i: u32) -> i32 { return hero.x + enemies[i].y + p.x + p[i].y; }
+```
+`NAME.field` works on struct data and on parameters or variables declared as `*space STRUCT` (a `let` without a type
+does not carry the struct). `NAME[i]` alone is an error, a struct element needs a field. `sizeof(STRUCT)` is the size
+in bytes (pointers count in bytes: `p += sizeof(Point);`). A field access is an index with a constant offset, so
+induction pointers in `for` loops and base registers apply unchanged; the field type decides signedness.
+Only long-word fields: word and byte accesses overwrite the whole long word in local RAM; packed fields below.
+
+## Single values and addresses of elements
+
+```
+data score: local u32 = 0;                 // one value: no [N], initial value without braces
+data lives: dram i32 = 3;
+gpu fn hit() { score += 10; lives -= 1; }  // read and written by name, like n[0]
+let p = &rock[i];                          // address of a struct element; p carries the struct
+p.y += p.v;                                // fields through p, also p[k].field
+let q = &rock[i].y;  *q = 0;               // address of a 32-bit field: a pointer to u32/i32
+move_one(&rock[i]);                        // pass an element to a function taking *space STRUCT
+```
+A single value is a one-element array underneath; `&score` is its address. A parameter or local variable of the same
+name hides it inside its function. `&NAME[i]`, `&NAME[i].field`, `&NAME.field` and `&p[i]` give byte addresses
+(base + 4 x long-word index, so `&t[3] - &t[1]` is twice the struct size). Packed fields (u8, u16, bit fields) have no
+address of their own; a table split by `--hot` has none either.
+
+## Structs and arrays as fields
+
+```
+struct V { x: i32, y: i32 }
+struct O { id: u32, pos: V, vel: V, h: u32[3], parts: V[2] }
+data o: dram O[16];
+o[i].pos.x += o[i].vel.x;                  // a struct inside a struct
+o[i].h[k] = 0;                             // an array field of u32/i32
+o[i].parts[1].y = 5;                       // an array of structs as a field
+let p = &o[i].vel;   p.x = 0;              // address of a struct field carries its struct
+let h = &o[i].h;     h[2] = 1;             // address of an array field: its first element
+```
+A struct or array field starts on a long word and takes whole long words (struct size x count); packed fields inside
+the embedded struct keep their packing. `sizeof(O)` counts everything. An array field needs an index, a struct field
+needs a field (`o[i].pos` alone is an error). Not supported yet: initial values for a packed struct that has struct or
+array fields, and `--hot` on such a table.
+
+`let p = &t[i]` costs nothing extra when p, t and the names in i are declared once and never assigned: every `p.field`
+becomes `t[i].field`, so pointer stepping and base registers in loops apply as if `t[i].field` were written out.
+
+Measured in jagrun (3x3 rotation plus translation on 8 points): jc 414.01 cycles per call, hand-written JRISC
+412.01 (+0.5 %).
+
+## Local structs and several results
+
+```
+var p = t[i];                              // a local copy of an element: its fields live in registers
+p.vy += 40;  p.y += p.vy;
+t[i] = p;                                  // back into the table (unchanged fields are not stored again)
+var v: V;                                  // all fields 0;  var w: V = v;  let u = v;  v = w;
+gpu fn add(a: V, b: V) -> V { var r: V; r.x = a.x + b.x; r.y = a.y + b.y; return r; }
+let s = add(v, w);                         // structs as parameters and results, by value
+gpu fn divmod(a: u32, b: u32) -> (u32, u32) { return (a / b, a % b); }
+let (q, r) = divmod(n, 10);                // several results
+```
+A local struct takes no memory: each field is a variable of its own. Narrow fields (u8, i16, bit fields) are cut to
+their width on every write (an i8 field holding 255 reads -1). Arrays inside a local struct need constant indices.
+`&v` is not possible. Whole copies work between a local struct and a table element (`p = t[i]`, `t[i] = p`), between
+local structs, as parameters (`f(v)` passes the fields) and as results (`return v;`, `return t[i];`, `return g(x);`).
+Several results and struct results are for embedded functions only (not `call fn` / `overlay fn`); a function that is
+called directly as a test returns its first result in r0. `t[i] = u[j]` between two tables is an error: copy through
+a local struct. `t[i] = p` leaves out fields p never changed when nothing between `var p = t[i]` and `t[i] = p`
+stores to memory, calls a function or changes a name of the index.
+
+Measured in jagrun (16 particles, gravity, movement, bounce at the floor): jc 568.11 cycles
+per call, hand-written JRISC 557.00 (+2.0 %).
+
+## Several source files: `import`
+
+```
+import "enemies.jc";            // alone on its line, path relative to the importing file
+```
+
+Everything the imported file declares (struct, const, data, functions, screens) becomes part of the program, as if it
+stood at the place of the `import`. Each file is taken once, at its first import, so two modules may import the same
+table and a cycle (a imports b, b imports a) is harmless. `test` lines of an imported file are left out; they run when
+that file is compiled on its own, so a module can carry its own tests. Errors name the file and line they come from
+(`tests/import/gegner.jc:6: ...`); the report, the advisor and the `.jdb` use the line numbers of the combined text,
+and the `.jdb` adds `ORIGIN` lines for lines from imported files (docs/jdb-format.md). There are no namespaces: a name
+declared twice is an error as in one file. Example: `tests/import.jc` with `tests/import/`.
+
+## Hot fields of a struct table: `--hot NAME=field,field`
+
+```
+jagcc game.jc --hot enemies=x,y,dx,dy
+```
+
+The named fields of the DRAM struct table `enemies` become a table of their own in the processor's local RAM, the other
+fields stay in DRAM as a smaller table. The source does not change: `enemies[i].x` reads the local table,
+`enemies[i].points` the DRAM one. Conditions: the table is declared `dram` with a struct type, it is only used as
+`NAME[i].field` or `NAME.field` (passing it as a pointer is an error), and at least one field stays. The hot fields
+live in local RAM for good, nothing is fetched or written back, so the other processor does not see them. The advisor
+(`--advise`) counts the accesses per field, proposes the fields used in loops and gives the gain per test
+(`tests/heiss.jc`: bewege 573.61 to 240.01 cycles with 32 of 48 longwords local).
+
+## Packed struct fields: bytes, words, bit fields
+
+```
+struct Enemy {
+    x: i16, y: i16,                                             // longword 0
+    health: u8, kind: u4, active: u1, dir: i3, points: u16    // longword 1
+}
+data enemies: dram Enemy[4] = { 100, -50, 3, 2, 1, -1, 500,  ... };   // one value per field
+```
+
+Field types besides `u32`/`i32`: `u8`, `i8`, `u16`, `i16` and `uN`/`iN` with N = 1 to 31 bits (`i` is signed, at
+least 2 bits). Fields share longwords in source order, the first one in the high bits, so `u8, u8, u16` are bytes 0,
+1 and 2..3 as in a 68000 struct. A field never crosses a longword: if it does not fit, it starts the next one.
+`sizeof` counts the longwords. Reading loads the longword, shifts and masks (signed fields are sign-extended);
+writing loads it, replaces the field and stores it back, the neighbours stay. Values wrap to the field width.
+In local RAM no byte instructions are used (`storeb`/`storew` overwrite the whole longword). In DRAM,
+`u8`/`u16` fields aligned to their width use `loadb`/`loadw` and `storeb`/`storew` (see below).
+Cost (`tests/pack.jc` against the same struct with seven longword fields, 2 instead of 7 longwords per element):
+reading in a loop 219.57 against 211.57 cycles, three field updates 212.23 against 159.95, in local RAM 107.63
+against 62.44; on Jerry 82.58 against 101.71 (two fields from one DRAM longword need one load). `--hot` works with packed
+structs too: the hot fields and the remaining fields are each packed again in their own table, in the order of the
+struct.
+
+Consecutive assignments to fields of the same longword are merged into one load and one store:
+`g[i].health -= v; g[i].points += 10; g[i].dir = 0 - g[i].dir;` writes the longword once. The compiler
+merges only when it is safe: the statements follow each other directly, the element expression is the same, and a
+later value reads only registers and fields of this longword that the group has not written yet. Reading another
+table, a pointer or calling a function in the value ends the group. Measured on `tests/pack.jc`: `hit` 212.23
+to 157.77 cycles (-25.7 %), `lokal_test` 103.63 to 93.82 (-9.5 %).
+
+## Narrow values in DRAM: `loadb`/`loadw`, `storeb`/`storew`
+
+```
+struct EC { z: u16, os: u16, flags: u8, pad: u8, hw: u16 }
+data ec: dram EC[30];
+data osl: dram u16[3900] = { ... };      // also i16, u8, i8: arrays of narrow values, DRAM only
+o.os = imul16(os, xs) >> 8;              // storew, the neighbour z stays (no load of the longword)
+let os = osl[z - 8];                     // loadw from base + 2 i
+```
+
+A `u8`/`u16` field of a struct in DRAM that is aligned to its width is written with `storeb`/`storew` and read with
+`loadb`/`loadw` (unsigned fields only; a signed field reads the longword and shifts, same number of instructions; a
+field whose longword is already held in a register is shifted out of it). In DRAM these cost as much as a longword
+(16.3 cycles per load used at once, 4.2 per store); on Jerry a narrow load is one 16-bit bus cycle (20
+instead of 28). Consecutive writes to the same longword are still merged into one store.
+`data t: dram u16[N]` (also `i16`, `u8`, `i8`) is an array of narrow values: `t[i]` reads and writes one element
+(`i16`/`i8` are sign-extended by hand: `loadw` fills with zeros). Only in DRAM (local RAM has no narrow stores) and only
+as `t[i]`: no address, no pointer. Initial values are packed, the first in the high bits as on the 68000.
+`--no-narrow` switches the struct fields back to longword access (arrays stay narrow).
+Measured in jagrun: `tests/pack.jc` `jerry_test` 64.59 to 56.57 cycles (-12.4 %).
+
+A larger example, the edge projection of a racing game (Tom, about 300 instructions, 17 words written per edge, 30
+edges): the hand-written version takes 14484 cycles, the jc version 12958 (0.895), and 12063 (0.833) built with
+`--regs 32 --keep 26`.
+
+## jc code inside an assembler program
+
+```
+data scroll: extern dram u16;          // the symbol comes from the assembler program: no space, no initial values
+data SEG_ATTR: extern dram SA[512];
+data view_xs_g: extern local i32;
+gpu fn jc_edges() { ... }
+```
+`jagcc X.jc --no-bank --regs 32 --keep 26 -o X.s`: `--no-bank` spills to local RAM behind the function instead of bank 1 (the
+program around it keeps state there), `--regs N` (21 to 32) lets the allocator use r0..rN-1 instead of r0..r19 (r30, the return address, never) (only
+without real calls, not with `--harness`, whose frame holds r20..r31), `--keep 26` or `--keep 23,26` never allocates
+those registers (for example a frame buffer address the surrounding program holds there). The function returns with `jump T,(r30)`; the
+caller sets r30.
+
+## Long tests: `passes N`
+
+`test f(args) [== v] passes N;` runs N iterations (1 to 256) instead of 256, for calls that would not fit 256 times
+into one field. Cycles per call are (test minus an empty loop of N passes) / N; the harness adds one empty
+loop per pass count.
+
+## Reuse of values within a block
+
+Inside a straight piece of code (no branch, loop boundary or call in between) the compiler computes an expression
+once: the address of `p[i]`, a longword loaded from DRAM, an arithmetic result. Reading `g[i].health` and `g[i].kind`
+from the same longword costs one load; a value just stored with `p[i] = v` is used for the next `p[i]` without loading.
+An assignment to a variable drops every value computed from it. A store drops the loaded values it could have changed:
+all of them when it goes through a pointer; after a store to a named table, values from other named tables and from
+the same table at the same index with a different field or fixed offset stay (`g[i].x` survives `g[i].y = ...`).
+
+What this means for shared memory: two reads of the same DRAM place in one block see the same value, even if the
+other processor or an interrupt changed it in between. Hardware registers (`io` pointers) are always read. Use
+`--no-reuse` to switch it off. Loads from local RAM are not reused (a load costs the same as a register copy there).
+
+Numbers (`tests/pack.jc`, `tests/import.jc`): `hit` 157.77 to 84.19 cycles (-46.6 %), `jerry_test` 82.58 to 64.58
+(-21.8 %), `runde` 350.45 to 286.69 (-18.2 %).
+
+Measuring the frame budget on the console: `jcbuild.py X.jc --meter` (or `jagcc --build ... --frame-meter`)
+builds a measuring version of a program with `frame`. Tom reads HC/VC at the start of each pass and before its
+wait and adds the cycles up (`scr_ctl[6]` sum, `[7]` passes); when main returns, the 68000 prints
+`T,<passes>,<sum>,<r0>` in hex on the Skunkboard console (it needs `skunk.s`, the free Skunkboard library, named by the environment variable `SKUNK_S`). `tools/framecheck.py
+X.jc --meter [--log FILE]` compares prediction, jagrun and the console log. Only for passes shorter than one field.
+
+Local data for the whole frame: when a program with `frame` is built, jagcc tries every DRAM table that is
+only used with an index (`name[i]`, never passed on as a pointer, so neither the blitter, the Object Processor nor a
+pointer sees it; at most 512 longwords; Tom only) in Tom's local RAM, and moves the one with the largest gain per
+pass, as long as the image still fits and the gain is at least 0.2 % or 8 cycles; then it tries again with the rest.
+The build prints what it moved and the cycles per pass before and after. `--no-frame-local` (also in jcbuild.py)
+keeps everything in DRAM. Not chosen automatically: tables handed to functions as pointers (use `--local NAME`).
+
+## Sound: `sound NAME: RATE voices N [block B];`
+
+```
+sound snd: 22050 voices 4;               // Jerry mixes 4 voices at 22050 Hz (really 21867.5, SCLK 18)
+play(v, sample, len, step, vol);         // Tom: start voice v, sample is a dram i32 table, len in samples
+play_loop(v, sample, len, step, vol, from);   // loops back to sample `from` at the end
+play8(v, sample, len, step, vol);        // 8 bit: sample is a dram u32 table, four samples per longword
+play8_loop(v, sample, len, step, vol, from);
+voice_off(v);                            // stop it; the same with _j (play_j, play8_j ...) for Jerry
+```
+
+`play`: one signed 16-bit sample per longword (the lower word counts). `play8`: unsigned 8-bit samples, four
+per longword, the first in the high byte, $80 is silence (the format of Jaguar Racer's .pcm clips); `len` counts
+samples. `step` is 16.16 (`$10000` plays at the output rate,
+`$8000` one octave lower), `vol` is 8.8 (256 = full). The compiler writes the mixer in jc and runs it on Jerry:
+
+- An I2S interrupt (`dsp irq i2s`) writes one value per sample from a ring of 2 x B longwords in Jerry's
+  RAM to both channels (mono).
+- `mix()` fills the half the interrupt has just left: every playing voice reads the nearest sample from DRAM,
+  multiplies with `imul16` and adds into a block of B values; end and loop are checked once per run, not per sample
+  (). `sat16s` clips the sum.
+- Commands go through `NAME_cmd` in DRAM with a sequence number per voice; Jerry takes them at the start of the next
+  block, so a voice starts at most one block (B samples, 2.9 ms at B = 64) late. Jerry writes only
+  `NAME_blocks[0]` (blocks mixed so far) to DRAM; Tom can wait on it.
+- Without an own `dsp fn dsp_main`, Jerry runs `while 1 == 1 { mix(); }` and the start code does not wait for Jerry.
+  With an own `dsp_main`, call `mix()` often enough (at least once per B samples).
+
+The build reports Jerry's load, from the simulator: cycles per voice and output sample, the fixed part and the share
+of Jerry with all voices playing, plus how many voices fit. If the voices do not fit, the build stops with an error.
+The share uses the dearer format. `examples/sound.jc`: 4 voices at 21867.5 Hz cost 47.4 cycles per voice and sample
+with 16-bit samples, 56.3 with 8-bit, 122.7 fixed, 28.6 % of Jerry, at most 19 voices. `tools/toncheck.py` compares the WAV of `jagrun --wav` sample by sample with a model of the mixer.
+
+## Tom reading Jerry's RAM in a loop
+
+On silicon, Tom reading Jerry's local RAM ($F1B000..$F1CFFF) in a tight loop while Jerry runs does not hang by
+itself, but the 68000 gets no bus at all while the loop lasts: with a count of 0 or 2 between the reads it ran not a
+single instruction; against a count of 32 it got about 4 % of the bus time with 4, 40 % with 8, 80 % with 16. A loop that waits for
+something the 68000 must do therefore never ends, and the Jaguar looks stopped. jagcc puts a count of 16 (`moveq #16;
+subq; jr NE`) before every Tom load from a known address in that range inside a loop. It cannot see addresses that
+come from data (a pointer loaded from memory): poll DRAM instead, as `start`/`finish` do.
+
+## Work for Jerry: `start f(...)` and `finish f()`
+
+```
+dsp fn quot_j(n: u32, k: u32) -> u32 { ... }    // an ordinary Jerry function
+
+gpu fn main() -> u32 {
+    start quot_j(400, 5);                         // Jerry starts on it, Tom goes on at once
+    let a = quot_t(400, 9);                       // Tom's own work meanwhile
+    let b = finish quot_j();                      // waits for Jerry, gives its result (0 without a result type)
+    ...
+}
+```
+
+`start` waits until the last job of the same function is finished, writes the arguments to `f_box` in DRAM, counts
+up the job number and raises Jerry's CPU interrupt with `D_CTRL = DSPGO | DSPINT0` (b 2b.1: Jerry's handler
+starts 58 to 72 cycles after Tom's write). The handler only sets a flag in Jerry's RAM; `jobs()` in Jerry's main loop
+sees it, loads the arguments, calls `f` and writes result and job number back. Jerry reads no DRAM while there is no
+job. Without an own `dsp_main` the compiler makes one that runs `jobs()` (with `sound` also `mix()`) forever; with an
+own `dsp_main` call `jobs()` in its loop. One job per function at a time; arguments are `u32`, `i32`, `bool` or
+`*dram` pointers (a pointer into Jerry's local RAM means nothing to Tom). A long job holds up `mix()`: keep jobs
+shorter than one sound block, or split them.
+
+Prediction: the simulator runs Tom's `main` and, at each `start`, Jerry's job on the DRAM state of that moment; Tom
+sees Jerry's writes 68 + 37 + handler + job cycles later (2b.1). Bus contention between Tom and Jerry is not in the
+model. `examples/jobs.jc` (`tools/maintime.py PROGRAM.cof` times `main` in jagrun):
+
+| | prediction | jagrun |
+|---|---:|---:|
+| both sums on Tom | 20838 | 20827 |
+| one sum on Jerry with `start`/`finish` | 11223 | 11200 |
+| gain | -46.1 % | -46.2 % |
+| both sum a DRAM table, on Tom | 22845 | 27403 |
+| the same with one on Jerry | 18034 | 21346 |
+| gain | -21.1 % | -22.1 % |
+
+Letting the compiler choose: declare the function without a processor, `fn f(...)`, and use it
+with `start`/`finish`. The build predicts Tom's `main` (one call, or a pass of `frame`) with `f` on Jerry and with
+`f` on Tom (then `start` computes the result at once and `finish` reads it from Tom's RAM) and keeps the faster one.
+A function that uses a Jerry-only built-in (`sat16s`, `mirror` ...) stays on Jerry. For a `dsp fn` the report only
+says what Tom would cost. `--on-tom NAME` forces Tom, `--no-auto-jobs` keeps every `fn` on Jerry. Example
+`tests/autojob.jc`:
+
+```
+Work for Jerry (start/finish, cost of Tom's main per call or per frame pass):
+  klein: on Jerry 11837 cycles, on Tom 11409 (-3.6 %): runs on Tom
+  gross: on Jerry 11409 cycles, on Tom 18690 (+63.8 %): runs on Jerry
+  satt: on Jerry; on Tom not possible (sat16s exists only on Jerry (dsp fn) ())
+```
+
+jagrun: 11444 cycles for main (prediction 11409, -0.3 %), result right. On the console (tests/s68_*.jc):
+divisions in local RAM, Tom only 21640, with Jerry 11146 cycles (prediction 20838 / 11223); both summing a DRAM table
+27596 / 21179 (prediction 22845 / 18034: the model is 17 % low for Tom's DRAM loop, jagrun within 0.6 %).
+
+## A whole game: `examples/starfall.jc`
+
+A small shooter written only in jc: rocks fall, the ship shoots with A, three lives, score in seven-segment digits.
+It shows how the parts fit in Tom's 4 KB: `frame` with the ship and input in `main`, the world update (`world`), the
+sprite output (`draw`), the score drawing and the image setup as `gpu overlay fn`, which the blitter loads from DRAM
+when they are called. Ship, shots and rocks are 20 Object Processor sprites; the score is drawn with the blitter only
+when it changes; Jerry mixes three 8-bit effects (`tools/gen_starfall.py` writes `examples/starfall_data.jc`).
+Budget per field: 4067 cycles predicted (0.9 %), jagrun 4214 to 4340; the first pass with the score drawing 21049.
+
+    python tools/jcbuild.py examples/starfall.jc
+    jagrun examples/build/starfall.cof --frames 900 --pad 30:a+left,34:left,38:a,42:none --shot-every 300 sf

@@ -1,0 +1,20 @@
+// Tom's half of examples/speed.c: the same two jobs as the C functions there, in jc on Tom.
+
+screen scr: 320 x 240 rgb16;
+
+// sum of the squares of n 16-bit values (one per longword) in DRAM
+gpu fn sumsq(p: *dram u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n {
+        let v = p[i];
+        s += mul16(v, v);
+    }
+    return s;
+}
+
+// fill the whole screen (320 x 240, 16 bits per pixel) with one colour: the blitter writes, Tom waits
+gpu fn clear(colour: u32) -> u32 {
+    blit_fill(scr, 38400, colour);
+    blit_wait();
+    return 0;
+}

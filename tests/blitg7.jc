@@ -1,0 +1,65 @@
+// Blitter spans on images, values from a generator script (do not edit by hand)
+data fb: dram u32[640];
+data fb8: dram u32[80];
+data fb32: dram u32[64];
+data zb: dram u32[320];
+data tex: dram u32[128] = { $10002, $30004, $50006, $70008, $9000A, $B000C, $D000E, $F0010, $110012, $130014, $150016, $170018, $19001A, $1B001C, $1D001E, $1F0020, $210022, $230024, $250026, $270028, $29002A, $2B002C, $2D002E, $2F0030, $310032, $330034, $350036, $370038, $39003A, $3B003C, $3D003E, $3F0040, $410042, $430044, $450046, $470048, $49004A, $4B004C, $4D004E, $4F0050, $510052, $530054, $550056, $570058, $59005A, $5B005C, $5D005E, $5F0060, $610062, $630064, $650066, $670068, $69006A, $6B006C, $6D006E, $6F0070, $710072, $730074, $750076, $770078, $79007A, $7B007C, $7D007E, $7F0080, $810082, $830084, $850086, $870088, $89008A, $8B008C, $8D008E, $8F0090, $910092, $930094, $950096, $970098, $99009A, $9B009C, $9D009E, $9F00A0, $A100A2, $A300A4, $A500A6, $A700A8, $A900AA, $AB00AC, $AD00AE, $AF00B0, $B100B2, $B300B4, $B500B6, $B700B8, $B900BA, $BB00BC, $BD00BE, $BF00C0, $C100C2, $C300C4, $C500C6, $C700C8, $C900CA, $CB00CC, $CD00CE, $CF00D0, $D100D2, $D300D4, $D500D6, $D700D8, $D900DA, $DB00DC, $DD00DE, $DF00E0, $E100E2, $E300E4, $E500E6, $E700E8, $E900EA, $EB00EC, $ED00EE, $EF00F0, $F100F2, $F300F4, $F500F6, $F700F8, $F900FA, $FB00FC, $FD00FE, $FF0100 };
+gpu fn falte(p: *dram u32, a: u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    var i: u32 = a;
+    while i < a + n {
+        s = ((s << 1) | (s >> 31)) ^ p[i];
+        i += 1;
+    }
+    return s;
+}
+gpu fn t_fill16() -> u32 {
+    blit_span(fb, 320, 16, 5, 1, 10, $1234);
+    blit_wait();
+    return falte(fb, 160, 8);
+}
+gpu fn t_gouraud(i: u32, di: u32) -> u32 {
+    blit_gouraud(fb, 320, 3, 2, 9, $5500, i, di);
+    blit_wait();
+    return falte(fb, 320, 8);
+}
+gpu fn t_z() -> u32 {
+    var i: u32 = 0;
+    while i < 16 {
+        zb[i] = $FFFFFFFF;
+        i += 1;
+    }
+    blit_zspan(zb, 320, 4, 0, 8, $7700, $200000, $40000, $640000, $10000);
+    blit_zspan(zb, 320, 0, 0, 16, $8800, $C80000, 0, $690000, 0);
+    blit_wait();
+    return falte(zb, 0, 16);
+}
+gpu fn t_tex() -> u32 {
+    blit_tex(fb, 320, 16, 0, 3, 8, tex, 64, $28000, $10000, $18000, $4000);
+    blit_wait();
+    return falte(fb, 480, 8);
+}
+gpu fn t_sprite() -> u32 {
+    blit_sprite(fb, 320, 16, 8, 0, tex, 64, 4, 1, 8);
+    blit_sprite(fb, 320, 16, 0, 0, tex, 64, 4, 1, 8, $49);
+    blit_wait();
+    return falte(fb, 0, 8);
+}
+gpu fn t_fill8() -> u32 {
+    blit_span(fb8, 320, 8, 3, 0, 13, $AB);
+    blit_wait();
+    return falte(fb8, 0, 4);
+}
+gpu fn t_fill32() -> u32 {
+    blit_span(fb32, 64, 32, 1, 0, 5, $DEADBEEF);
+    blit_wait();
+    return falte(fb32, 0, 8);
+}
+test t_fill16() == $CC6F98D9;
+test t_gouraud($100000, $20000) == $F914B6C;
+test t_gouraud($50000, $FFFD0000) == $C594D4C;
+test t_z() == $1E13D14C;
+test t_tex() == $29E02900;
+test t_sprite() == $341D3F48;
+test t_fill8() == $5252570A;
+test t_fill32() == $1BD88430;

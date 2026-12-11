@@ -1,0 +1,54 @@
+// Advisor acceptance: functions that wait for DRAM data. The advisor predicts the gain if
+// the data is in local RAM.
+
+// Tom: sum over an array in DRAM
+gpu fn summe(p: *dram i32, n: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..n {
+        s += p[i];
+    }
+    return s;
+}
+
+// Tom: filter with 8 coefficients from DRAM over a local array
+gpu fn filter(x: *local i32, k: *dram i32, n: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..n {
+        s += mac(x[i], k[0], x[i + 1], k[1], x[i + 2], k[2], x[i + 3], k[3]) >> 8;
+    }
+    return s;
+}
+
+// Jerry: envelope from a table in DRAM
+dsp fn huelle(t: *dram i32, n: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..n {
+        s += t[i] >> 2;
+    }
+    return s;
+}
+
+// Tom: fixed point over DRAM data
+gpu fn skaliere(p: *dram i32, n: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..n {
+        s += fxmul(p[i], $18000);
+    }
+    return s;
+}
+
+data feld: dram i32[64] = { 1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3, -4, 100, 200, 300, 400, 9, 9, 9, 9, 7, 7, 7, 7,
+                             50, 60, 70, 80, -50, -60, -70, -80, 1000, 2000, 3000, 4000, 5, 4, 3, 2, 1, 0, -1, -2,
+                             11, 22, 33, 44, 55, 66, 77, 88, 99, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110 };
+data koeff: dram i32[4] = { 64, -32, 16, 200 };
+data proben: local i32[20] = { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190,
+                               200 };
+data tabelle: dram i32[32] = { 4096, 3800, 3500, 3200, 2900, 2600, 2300, 2000, 1800, 1600, 1400, 1200, 1000, 900, 800,
+                               700, 600, 500, 400, 300, 250, 200, 150, 100, 80, 60, 40, 20, 10, 5, 2, 0 };
+data werte: dram i32[16] = { $10000, $20000, -$30000, $8000, $34000, -$18000, 7, 0, $1000, $2000, $3000, $4000, -1,
+                             1, $50000, -$50000 };
+
+test summe(feld, 64);
+test filter(proben, koeff, 16);
+test huelle(tabelle, 32);
+test skaliere(werte, 16);

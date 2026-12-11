@@ -1,0 +1,14 @@
+// Example for the call interface: your own 68000 code (examples/call68k.s) calls jc functions with arguments.
+// Build: python tools/jcbuild.py examples/call.jc --lib --obj examples/call68k.s --run
+gpu fn weigh(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, h: u32) -> u32 {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h;
+}
+gpu fn sum(p: *dram u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n { s += p[i]; }
+    return s;
+}
+dsp fn divide(a: u32, b: u32) -> u32 {
+    return a / b + a % b;
+}
+data values: dram u32[8] = { 1, 2, 3, 4, 5, 6, 7, 1000 };

@@ -1,0 +1,22 @@
+// Tom and Jerry functions for examples/mix.c (a C main program on the 68000 calls them).
+// Build and run: python tools/cbuild.py examples/mix.c examples/mix_gpu.jc --run 30
+
+// Tom: sum of squares of n values in DRAM (16 x 16 multiply, the values are below 65536)
+gpu fn sumsq(p: *dram u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n {
+        let v = p[i];
+        s += mul16(v, v);
+    }
+    return s;
+}
+
+// Jerry: greatest common divisor (Euclid with the hardware divider), runs while Tom works
+dsp fn gcd(a: u32, b: u32) -> u32 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    return a;
+}

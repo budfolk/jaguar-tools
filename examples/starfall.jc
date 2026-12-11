@@ -1,0 +1,259 @@
+// Starfall: a small 2D game written only in jc, no 68000 code of our own. Rocks fall from the sky, the
+// ship at the bottom moves with the pad and shoots with A. A rock that is hit breaks (one point), a rock that reaches
+// the ship costs a life; after three lives the game starts again. Tom runs the game in `frame`, the ship, shots and
+// rocks are Object Processor sprites, the score is drawn into the frame buffer with the blitter only when it
+// changes, and Jerry mixes the sound effects (8-bit clips) on its own.
+// Build: python tools/jcbuild.py examples/starfall.jc
+// Play:  jagemu examples/build/sternfall.cof (arrows, Z = A); test run without a window:
+//        jagrun examples/build/sternfall.cof --frames 900 --pad 30:a+left,200:a+right,400:a,600:none --shot-every 300 sf
+import "starfall_data.jc";
+
+screen scr: 320 x 240 rgb16 sprites 24;
+sound sfx: 16000 voices 3;
+
+const SHIP = 0;          // sprite numbers: 0 ship, 1..3 shots, 4..19 rocks
+const SHOTS = 3;
+const ROCKS = 16;
+const SHIP_Y = 216;
+
+struct Rock { x: i32, y4: i32, v: i32, on: u32 }   // y in quarter pixels, v quarter pixels per field
+struct Shot { x: i32, y: i32, on: u32 }
+data rock: local Rock[16];
+data shot: local Shot[3];
+// state: [0] ship x, [1] score, [2] lives, [3] random, [4] shot cooldown, [5] pad of the last field, [6] game over timer,
+// [7] score shown on screen, [8] next rock in fields, [9] fields played
+data st: local u32[10];
+data img: dram u32[512];   // ship 16 x 16 (128 longwords), rock 16 x 16 (128), rock 2 (128), shot 4 x 8 (16)
+// half width of each row from the centre of a 16-pixel image (0 = empty row)
+data ship_w: local u32[16] = { 1, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7, 8, 8, 5, 3 };
+data rock_w: local u32[16] = { 0, 3, 5, 6, 7, 7, 8, 8, 8, 8, 7, 7, 6, 5, 3, 0 };
+
+const BG = $0000;          // black (rgb16: red 15..11, blue 10..6, green 5..0)
+const C_SHIP = $07FF;      // cyan
+const C_ROCK = $A118;      // brown
+const C_ROCK2 = $70D0;     // dark brown
+const C_SHOT = $F83F;      // yellow (red and green)
+const C_SCORE = $FFFF;
+const C_LIFE = $F800;
+
+gpu call fn rnd() -> u32 {      // xorshift32
+    var x: u32 = st[3];
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    st[3] = x;
+    return x;
+}
+
+// one 16 x 16 image from half widths: pixel x is set if 8 - w <= x < 8 + w
+gpu overlay fn shape(p: *dram u32, wt: *local u32, c: u32) {
+    for r in 0..16 {
+        let w = wt[r];
+        for j in 0..8 {
+            let a = j << 1;
+            var v: u32 = 0;
+            if a + w >= 8 && a < 8 + w { v |= c << 16; }
+            if a + 1 + w >= 8 && a + 1 < 8 + w { v |= c; }
+            p[(r << 3) + j] = v;
+        }
+    }
+}
+
+gpu call fn rect(x: u32, y: u32, w: u32, h: u32, c: u32) {
+    for r in 0..h { blit_span(scr, 320, 16, x, y + r, w, c); }
+}
+
+// one digit as seven segments, 8 x 14 pixels; per segment x, y, width, height (bits 0..6: a b c d e f g)
+data seg: local u32[10] = { $3F, $06, $5B, $4F, $66, $6D, $7D, $07, $7F, $6F };
+data segr: local u32[28] = { 0, 0, 8, 2,  6, 0, 2, 7,  6, 7, 2, 7,  0, 12, 8, 2,  0, 7, 2, 7,  0, 0, 2, 7,  0, 6, 8, 2 };
+
+// score (five digits) and lives; an overlay: drawn only when they change, the code waits in DRAM
+gpu overlay fn show_score() {
+    rect(8, 6, 120, 16, BG);
+    var v: u32 = st[1];
+    var x: u32 = 8 + 4 * 12;
+    for k in 0..5 {                      // right to left
+        let q = v / 10;
+        let s = seg[v - q * 10];
+        for g in 0..7 {
+            if ((s >> g) & 1) != 0 {
+                let o = g << 2;
+                rect(x + segr[o], 6 + segr[o + 1], segr[o + 2], segr[o + 3], C_SCORE);
+            }
+        }
+        v = q;
+        x -= 12;
+    }
+    for k in 0..3 {                      // lives as red boxes
+        var c: u32 = BG;
+        if k < st[2] { c = C_LIFE; }
+        rect(80 + k * 12, 8, 8, 8, c);
+    }
+    st[7] = st[1];
+}
+
+gpu overlay fn new_game() {
+    st[0] = 152;
+    st[1] = 0;
+    st[2] = 3;
+    st[4] = 0;
+    st[6] = 0;
+    st[7] = 99999;                       // the main loop redraws the score
+    st[8] = 20;
+    for i in 0..ROCKS { rock[i].on = 0; }
+    for i in 0..SHOTS { shot[i].on = 0; }
+}
+
+gpu call fn snd(v: u32, smp: *dram u32, len: u32, vol: u32) {
+    play8(v, smp, len, $10000, vol);
+}
+
+// spawning, shots and rocks with their hits; an overlay so that Tom's 4 KB hold the rest
+gpu overlay fn world(x: i32) {
+    // new rock
+    st[8] -= 1;
+    if st[8] == 0 {
+        let r = rnd();
+        st[8] = 12 + (r & 15) - (st[1] >> 3);
+        if st[8] < 4 || st[8] > 40 { st[8] = 4; }
+        for i in 0..ROCKS {
+            if rock[i].on == 0 {
+                rock[i].on = 1 + ((r >> 4) & 1);
+                rock[i].x = mul16((r >> 8) & 255, 304) >> 8;
+                rock[i].y4 = -64;
+                rock[i].v = 3 + ((r >> 16) & 7) + (st[1] >> 4);
+                break;
+            }
+        }
+    }
+    // shots fly up
+    for i in 0..SHOTS {
+        if shot[i].on != 0 {
+            shot[i].y -= 6;
+            if shot[i].y < -8 { shot[i].on = 0; }
+        }
+    }
+    // rocks fall, hit shots or the ship
+    for i in 0..ROCKS {
+        if rock[i].on != 0 {
+            rock[i].y4 += rock[i].v;
+            let ry = rock[i].y4 >> 2;
+            let rx = rock[i].x;
+            if ry > 240 { rock[i].on = 0; }
+            for k in 0..SHOTS {
+                if shot[k].on != 0 && rock[i].on != 0 {
+                    let dx = shot[k].x - rx;
+                    let dy = shot[k].y - ry;
+                    if dx > -4 && dx < 16 && dy > -8 && dy < 14 {
+                        rock[i].on = 0;
+                        shot[k].on = 0;
+                        st[1] += 1;
+                        snd(1, snd_boom, SND_BOOM_LEN, 180);
+                    }
+                }
+            }
+            if rock[i].on != 0 {
+                let sx = rx - x;
+                let sy = ry - SHIP_Y;
+                if sx > -13 && sx < 13 && sy > -13 && sy < 13 {
+                    rock[i].on = 0;
+                    st[2] -= 1;
+                    snd(2, snd_crash, SND_CRASH_LEN, 230);
+                    st[7] = 99999;   // redraw lives
+                    if st[2] == 0 { st[6] = 180; }
+                }
+            }
+        }
+    }
+}
+
+// sprites: one call site for all (sprite() is inlined), 0 ship, 1..3 shots, 4..19 rocks; an overlay as well
+gpu overlay fn draw() {
+    for n in 0..20 {
+        var on: u32 = 1;
+        var off: u32 = 0;
+        var w: u32 = 16;
+        var h: u32 = 16;
+        var sx: i32 = st[0];
+        var sy: i32 = SHIP_Y;
+        if n >= 1 && n < 4 {
+            let i = n - 1;
+            on = shot[i].on;
+            off = 1536;
+            w = 4;
+            h = 8;
+            sx = shot[i].x;
+            sy = shot[i].y;
+        }
+        if n >= 4 {
+            let i = n - 4;
+            on = rock[i].on;
+            off = on << 9;
+            sx = rock[i].x;
+            sy = rock[i].y4 >> 2;
+        }
+        if on != 0 {
+            var q: *dram u32 = img;
+            q += off;
+            sprite(n, q, w, h, sx, sy);
+        } else {
+            sprite_off(n);
+        }
+    }
+}
+
+gpu fn main() -> u32 {
+    blit_fill(scr, 38400, 0);
+    blit_wait();
+    var p: *dram u32 = img;
+    shape(p, ship_w, C_SHIP);
+    p += 512;
+    shape(p, rock_w, C_ROCK);
+    p += 512;
+    shape(p, rock_w, C_ROCK2);
+    p += 512;
+    for k in 0..16 { p[k] = (C_SHOT << 16) | C_SHOT; }
+    st[3] = $1234567;                    // seed of rnd()
+    for k in 0..40 {                     // a few stars, drawn once
+        let s = rnd();
+        rect((s >> 8) & 255, 30 + ((s >> 20) & 127), 1, 1, $C630);            // grey
+    }
+    new_game();
+    frame {
+        let t = pad(0);
+        let fresh = t & (t ^ st[5]);     // pressed in this field
+        st[5] = t;
+        st[9] += 1;
+        if st[6] != 0 {                  // game over: wait, then start again
+            st[6] -= 1;
+            if st[6] == 0 { new_game(); }
+        } else {
+            // ship
+            var x: i32 = st[0];
+            if (t & PAD_LEFT) != 0 { x -= 3; }
+            if (t & PAD_RIGHT) != 0 { x += 3; }
+            if x < 0 { x = 0; }
+            if x > 304 { x = 304; }
+            st[0] = x;
+            // shoot
+            if st[4] != 0 { st[4] -= 1; }
+            if (fresh & PAD_A) != 0 && st[4] == 0 {
+                for i in 0..SHOTS {
+                    if shot[i].on == 0 {
+                        shot[i].on = 1;
+                        shot[i].x = x + 6;
+                        shot[i].y = SHIP_Y - 8;
+                        st[4] = 6;
+                        snd(0, snd_shot, SND_SHOT_LEN, 200);
+                        break;
+                    }
+                }
+            }
+            world(x);
+        }
+        draw();
+        if st[7] != st[1] { show_score(); }
+        if (t & PAD_OPTION) != 0 { break; }
+    }
+    return st[1];
+}

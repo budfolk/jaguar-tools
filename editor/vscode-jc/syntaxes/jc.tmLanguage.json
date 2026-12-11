@@ -1,0 +1,110 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "jc",
+  "scopeName": "source.jc",
+  "fileTypes": [
+    "jc"
+  ],
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.jc",
+      "match": "//.*$"
+    },
+    {
+      "name": "string.quoted.double.jc",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.jc",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.function.jc"
+        },
+        "2": {
+          "name": "entity.name.function.jc"
+        }
+      }
+    },
+    {
+      "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.struct.jc"
+        },
+        "2": {
+          "name": "entity.name.type.jc"
+        }
+      }
+    },
+    {
+      "match": "\\b(data|screen|sound)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.jc"
+        },
+        "2": {
+          "name": "variable.other.declaration.jc"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.jc",
+      "match": "\\b(?:if|else|while|for|in|break|continue|return|frame|start|finish|passes)\\b"
+    },
+    {
+      "name": "keyword.declaration.jc",
+      "match": "\\b(?:fn|var|let|const|data|struct|import|screen|sound|test|extern|irq)\\b"
+    },
+    {
+      "name": "storage.modifier.jc",
+      "match": "\\b(?:gpu|dsp|call|overlay|local|dram|io)\\b"
+    },
+    {
+      "name": "storage.type.jc",
+      "match": "\\b(?:u32|i32|bool|u16|i16|u8|i8)\\b|\\b[ui](?:[1-9]|[12][0-9]|3[01])\\b"
+    },
+    {
+      "name": "constant.language.jc",
+      "match": "\\b(?:true|false)\\b"
+    },
+    {
+      "name": "support.constant.pad.jc",
+      "match": "\\bPAD_[A-Z0-9]+\\b"
+    },
+    {
+      "name": "support.function.builtin.jc",
+      "match": "\\b(?:mul16|imul16|mac|fxmul|fxdiv|abs|normi|sat8|sat16|sat24|sat16s|sat32s|mirror|sizeof|blit_fill|blit_copy|blit_wait|blit_span|blit_gouraud|blit_zspan|blit_tex|blit_sprite|sprite|sprite_off|pad|play|play8|play_loop|play8_loop|voice_off|play_j|play8_j|play_loop_j|play8_loop_j|voice_off_j|mix|jobs)\\b(?=\\s*\\()"
+    },
+    {
+      "name": "constant.numeric.hex.jc",
+      "match": "(?:\\$|\\b0[xX])[0-9A-Fa-f]+\\b"
+    },
+    {
+      "name": "constant.numeric.decimal.jc",
+      "match": "\\b[0-9]+\\b"
+    },
+    {
+      "name": "support.type.screen.jc",
+      "match": "\\b(?:rgb16|cry16|double|sprites|voices|block)\\b"
+    },
+    {
+      "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.call.jc"
+        }
+      }
+    },
+    {
+      "name": "keyword.operator.jc",
+      "match": "->|\\.\\.|<<=|>>=|[-+*/%&|^]=|==|!=|<=|>=|&&|\\|\\||<<|>>|[-+*/%&|^!<>=]"
+    }
+  ]
+}

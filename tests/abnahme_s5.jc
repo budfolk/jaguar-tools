@@ -1,0 +1,57 @@
+// Acceptance stage 5: blitter building blocks. Tom starts the blitter, one line, 32 bits per pixel, phrase mode.
+
+// DRAM -> Tom's RAM (via the write mirror +$8000), then wait and read the last longword
+gpu fn holen_b(q: *local u32, p: *dram u32, n: u32) -> u32 {
+    blit_copy(q, p, n);
+    blit_wait();
+    return q[n - 1];
+}
+
+// DRAM -> DRAM
+gpu fn kopie_d(d: *dram u32, s: *dram u32, n: u32) -> u32 {
+    blit_copy(d, s, n);
+    blit_wait();
+    return d[n - 1] + n;   // computation afterwards: see cost-model.md (the emulator overshoots because of hardware bug 13)
+}
+
+// Fill DRAM
+gpu fn fuellen_b(d: *dram u32, n: u32, v: u32) -> u32 {
+    blit_fill(d, n, v);
+    blit_wait();
+    return d[n - 1] + n;
+}
+
+// Fill Tom's RAM (via the write mirror +$8000, 1.02 cycles per longword)
+gpu fn fuellen_l(d: *local u32, n: u32, v: u32) -> u32 {
+    blit_fill(d, n, v);
+    blit_wait();
+    return d[n - 1] + n;
+}
+
+// Blitter and computing at the same time: start a blit, sum locally, then wait
+gpu fn nebenher(d: *dram u32, s: *dram u32, a: *local u32, n: u32) -> u32 {
+    blit_copy(d, s, 64);
+    var t: u32 = 0;
+    for i in 0..n {
+        t += a[i];
+    }
+    blit_wait();
+    return t + d[63];
+}
+
+data quelle: dram u32[256] = { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3, 8, 4, 6, 2, 6, 4, 3, 3, 8, 3, 2, 7, 9, 5 };
+// Distance 8 KB: source and destination in different DRAM pages as in the measurement ($1D0000 -> $1D8000).
+// Copies within one page cost 2.54 instead of 5.61 per longword on hardware.
+data luecke: dram u32[2048];
+data senke: dram u32[256];
+data lokal: local u32[64];
+data werte: local u32[32] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                              17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32 };
+
+test holen_b(lokal, quelle, 64) == 0;
+test holen_b(lokal, quelle, 32) == 5;
+test kopie_d(senke, quelle, 128) == 128;
+test kopie_d(senke, quelle, 16) == 19;
+test fuellen_b(senke, 128, 77) == 205;
+test fuellen_l(lokal, 64, 9) == 73;
+test nebenher(senke, quelle, werte, 32) == 528;

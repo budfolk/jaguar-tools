@@ -1,0 +1,52 @@
+// Overlays: two functions share an area in Tom's RAM; the blitter loads the called one from DRAM
+// if it is not already there. For measuring on hardware.
+gpu overlay fn quad(x: i32, y: i32) -> i32 {
+    let a = imul16(x, x);
+    let b = imul16(y, y);
+    return a + b + 3;
+}
+gpu overlay fn diff(x: i32, y: i32) -> i32 {
+    let a = imul16(x, x);
+    return a - y;
+}
+gpu call fn quad_r(x: i32, y: i32) -> i32 {
+    let a = imul16(x, x);
+    let b = imul16(y, y);
+    return a + b + 3;
+}
+// always the same overlay: only the first call loads
+gpu fn eins(n: u32, k: i32) -> i32 {
+    var s: i32 = 0;
+    var i: u32 = 0;
+    while i < n {
+        s += quad(k, 2) + k;
+        k += 1;
+        i += 1;
+    }
+    return s;
+}
+// alternating: every call loads
+gpu fn wechsel(n: u32, k: i32) -> i32 {
+    var s: i32 = 0;
+    var i: u32 = 0;
+    while i < n {
+        s += quad(k, 2) + diff(k, 1);
+        k += 1;
+        i += 1;
+    }
+    return s;
+}
+// the same computation as eins with a fixed call (for comparison)
+gpu fn fest(n: u32, k: i32) -> i32 {
+    var s: i32 = 0;
+    var i: u32 = 0;
+    while i < n {
+        s += quad_r(k, 2) + k;
+        k += 1;
+        i += 1;
+    }
+    return s;
+}
+test eins(10, 3) == 790;
+test wechsel(4, 3) == 196;
+test fest(10, 3) == 790;

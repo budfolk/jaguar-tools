@@ -1,0 +1,180 @@
+# The jc language: reference
+
+jc is a small language for the Jaguar's two fast RISC processors: Tom (the GPU, 26.6 MHz, 4 KB of local RAM, drives
+the blitter and the Object Processor) and Jerry (the DSP, 8 KB, sound). jagcc compiles it to JRISC assembler and
+predicts the cycles of every function. A whole game can be written in jc; C on the 68000 can call jc functions too.
+
+Start with [first-game.md](first-game.md). Costs, compiler behaviour and measurements are in
+[language-details.md](language-details.md), the build in [program-build.md](program-build.md), the command lines in
+[tools.md](tools.md). Paths (`tools/...`, `examples/...`) are relative to the tools folder.
+
+## A first look
+
+```
+screen scr: 320 x 240 rgb16 sprites 8;    // picture: 320 x 240, 16-bit colour, 8 sprites
+
+data ship: dram u32[128] = { ... };        // a 16 x 16 picture (tools/jagimg.py writes this)
+
+gpu fn main() -> u32 {                     // Tom starts here
+    var x: i32 = 152;
+    frame {                                // once per picture, 60 times a second
+        let t = pad(0);
+        if (t & PAD_LEFT) != 0 { x -= 4; }
+        if (t & PAD_RIGHT) != 0 { x += 4; }
+        sprite(0, ship, 16, 16, x, 208);
+    }
+    return 0;
+}
+```
+
+## Functions
+
+```
+gpu fn name(a: u32, b: i32) -> u32 { ... }   // runs on Tom
+dsp fn name(...) -> u32 { ... }              // runs on Jerry
+fn name(...) -> u32 { ... }                  // Tom or Jerry: the compiler picks the faster (with start/finish)
+gpu call fn name(...)                        // a real call instead of inlining (saves local RAM)
+gpu overlay fn name(...)                     // code loaded from DRAM when called (Tom only)
+```
+
+- `gpu fn main()` and `dsp fn dsp_main()` without arguments are the entry points of a program.
+- Functions call each other; calls are inlined unless declared `call` or `overlay`. No recursion. A function cannot
+  call a function of the other processor directly: use `start`/`finish` (below).
+- Several results: `gpu fn divmod(a: u32, b: u32) -> (u32, u32) { return (a / b, a % b); }`,
+  `let (q, r) = divmod(n, 10);`. Structs as parameters and results are passed by value.
+- `test f(args) == value;` is an acceptance line: jagcc runs it in its simulator and prints the cycles.
+
+## Values, types, statements
+
+```
+var x: u32 = 0;   let k = 5;               // let takes the type of its value
+const N = 4;   const START = 100 + N * 2;  // compile-time numbers
+if c { } else { }   while c { }   for i in 0..n { }   break;   continue;   return x;
+x += y;   x >>= 1;   a && b;   a || b;   !a
+```
+
+- Types: `u32`, `i32`, `bool`; pointers `*local T`, `*dram T`, `*io T` (Tom's or Jerry's own RAM, main memory,
+  hardware registers). Pointers count in bytes: `p += 4` is the next longword; `p[i]` indexes in elements.
+- Numbers: decimal, `$1F` or `0x1F`. Negative literals: `0 - 16` or `-16` in data lists.
+- Arithmetic: `+ - * / % << >> & | ^`. `*` of two 32-bit values does not exist on the hardware: use
+  `mul16(a, b)` (unsigned 16 x 16) or `imul16(a, b)` (signed), or fixed point below. Signed `%` is not available;
+  signed comparisons work (`i32`).
+- Built-ins: `abs`, `normi`, `mul16`, `imul16`, `mac(a0, b0, a1, b1, ...)` (sum of 16 x 16 products),
+  `fxmul(a, b)` and `fxdiv(a, b)` (16.16 fixed point), `sat8`, `sat16`, `sat24` (Tom), `sat16s`, `sat32s`,
+  `mirror` (Jerry).
+
+## Data
+
+```
+data table: local u32[16] = { 1, 2, 3 };   // in the processor's own RAM (fast, small)
+data big: dram i32[600];                   // in main memory (2 MB), fixed address from $100000
+data score: local u32 = 0;                 // a single value
+data clip: dram u16[4000];                 // narrow values: u16, i16, u8, i8 (main memory only)
+data scroll: extern dram u16;              // a symbol from an assembler program
+```
+
+Local data lives in the RAM of the processor whose functions use it. Data without initial values starts at 0.
+
+## Structs
+
+```
+struct Rock { x: i32, y: i32, dy: i32, on: u32 }
+data rocks: dram Rock[8];
+rocks[i].y += rocks[i].dy;
+let r = &rocks[i];   r.y = 0;              // a pointer to an element
+var c = rocks[i];   c.y += 1;   rocks[i] = c;   // a local copy in registers
+struct Packed { x: i16, y: i16, health: u8, kind: u4, active: u1, dir: i3, points: u16 }
+```
+
+Fields are `u32`/`i32` (one longword), narrow (`u8`, `i16`, `uN`/`iN` with 1 to 31 bits, packed into longwords),
+structs or arrays. `sizeof(Rock)` is the size in bytes.
+
+## Several files
+
+```
+import "enemies.jc";                       // alone on its line, path relative to this file
+```
+
+Everything in the imported file becomes part of the program. Each file is taken once.
+
+## Picture: `screen`, `frame`, `sprite`, `pad`
+
+```
+screen scr: 320 x 240 rgb16;               // one buffer
+screen scr: 320 x 240 rgb16 double;        // two buffers: draw one while the other is shown
+screen scr: 320 x 240 rgb16 sprites 8;     // with 1 to 62 sprites on top
+```
+
+- `scr` is the frame buffer in main memory (16 bits per pixel; `rgb16`: red bits 15..11, blue 10..6, green 5..0;
+  or `cry16`). `scr_ctl` holds control words: `[0]` the buffer to show (double), `[1]` pictures shown so far,
+  `[2]` the buffer shown now, `[4]` and `[5]` the joypads.
+- `frame { ... }` in `gpu fn main` is the game loop: one pass per picture (60 per second on NTSC); `frame 2 { }` one
+  pass per two pictures. `break` leaves it. The build prints how much of the picture time a pass takes.
+- `sprite(i, image, w, h, x, y)` shows sprite i (16-bit pixels, `w` a multiple of 4, pixel 0 transparent, a higher
+  i in front; x, y may be off the screen). `sprite_off(i)` hides it. A sprite stays until the next call.
+- `pad(0)`, `pad(1)`: the buttons held on joypad 1 and 2 as bits: `PAD_UP`, `PAD_DOWN`, `PAD_LEFT`, `PAD_RIGHT`,
+  `PAD_A`, `PAD_B`, `PAD_C`, `PAD_OPTION`, `PAD_PAUSE`, `PAD_0` to `PAD_9`, `PAD_STAR`, `PAD_HASH`.
+
+## Blitter (Tom)
+
+```
+blit_fill(dest, n, value);                 // fill n longwords (two 16-bit pixels each)
+blit_copy(dest, src, n);                   // copy n longwords (n even, addresses on 8 bytes)
+blit_wait();                               // wait until the blitter is done
+blit_span(image, width, depth, x, y, n, colour);              // n pixels of one line
+blit_gouraud(image, width, x, y, n, colour, i, di);           // shaded line (CRY)
+blit_zspan(image, width, x, y, n, colour, i, di, z, dz);      // shaded line with a Z buffer
+blit_tex(image, width, depth, x, y, n, tex, twidth, u, v, du, dv);   // textured line
+blit_sprite(image, width, depth, x, y, src, swidth, sx, sy, n[, key]);   // copy a line, optional key colour
+```
+
+A blit starts and the function goes on at once; the next blit waits for the last one by itself.
+
+## Sound
+
+```
+sound snd: 22050 voices 4;                 // Jerry mixes 4 voices at 22050 Hz
+play(v, sample, len, step, vol);           // 16-bit samples (dram i32 table, tools/jagsnd.py writes it)
+play8(v, sample, len, step, vol);          // 8-bit samples, four per longword
+play_loop(v, sample, len, step, vol, from);   play8_loop(...)   // loop back to sample `from`
+voice_off(v);
+```
+
+`step` is the pitch in 16.16 (`$10000` = the mixer's rate; jagsnd.py prints the step that plays a sound at its own
+pitch), `vol` is 8.8 (256 = full). Jerry runs the mixer by himself; `snd_blocks[0]` counts the mixed blocks.
+
+## Work for Jerry: `start` and `finish`
+
+```
+dsp fn sum_j(n: u32) -> u32 { ... }
+gpu fn main() -> u32 {
+    start sum_j(400);                      // Jerry starts, Tom goes on at once
+    let a = sum_t(400);                    // Tom's own work meanwhile
+    let b = finish sum_j();                // wait for Jerry's result
+    ...
+}
+```
+
+## Interrupts
+
+```
+gpu irq pit 2000 fn tick() { ... }         // Tom's timer, every 2000 cycles
+dsp irq i2s 22050 fn tone() { ... }        // Jerry's sound interrupt, 22050 times a second
+```
+
+Sources on Tom: `cpu`, `dsp`, `pit`, `op`, `blitter`; on Jerry: `cpu`, `i2s`, `timer1`, `timer2`, `ext0`, `ext1`.
+Handlers take no arguments and return nothing.
+
+## Hardware rules the compiler keeps for you
+
+jagcc knows the measured traps of the Jaguar and works around them: Jerry never reads the cartridge (the console
+would hang), a store by Jerry to main memory is followed by a read of his own RAM, Tom waits between reads of
+Jerry's RAM in a loop so the 68000 still gets the bus, the multiply-accumulate chain stays unbroken. When something
+cannot be made safe, the build stops with an error that names the rule.
+
+## Calling jc from C or assembler
+
+`jagcc X.jc --build NAME --lib` (or `tools/cbuild.py main.c X.jc`) gives C the functions `jc_init()`,
+`jc_gpu_call(fn, args...)`, `jc_dsp_start(...)`, `jc_dsp_wait()` and a header with the addresses
+(`JC_GPU_name`, `JC_DRAM_name`) and, with a `screen`, `jc_wait_field()`, `jc_pad(n)` and `JC_PAD_*`. See
+[program-build.md](program-build.md).

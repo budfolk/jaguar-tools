@@ -1,0 +1,56 @@
+// Structs, arrays of structs, constants, sizeof
+const N = 4;
+const START = 100 + N * 2;
+struct Punkt { x: i32, y: i32, farbe: u32 }
+
+data held: local Punkt = { 10, -20, 3 };
+data gegner: dram Punkt[N] = { 1, 2, 3,  4, 5, 6,  7, 8, 9,  -10, 11, 12 };
+data lokal: local Punkt[N];
+
+// single struct: read and write fields, sign of the field (i32: >> is arithmetic)
+gpu fn einzel(d: i32) -> i32 {
+    held.x += d;
+    held.y = held.y >> 1;
+    return held.x + held.y + held.farbe;
+}
+// array of structs with a running index, constant index and writing
+gpu fn feldsumme(k: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..N {
+        s += gegner[i].x + gegner[i].y;
+        gegner[i].farbe = gegner[i].farbe + k;
+    }
+    return s + gegner[3].x + gegner[1].farbe;
+}
+// pointer to struct as a parameter, pointer arithmetic with sizeof
+gpu fn zeiger(p: *dram Punkt, n: u32) -> i32 {
+    var s: i32 = 0;
+    var i: u32 = 0;
+    while i < n {
+        s += p.x - p.y;
+        p += sizeof(Punkt);
+        i += 1;
+    }
+    return s + START;
+}
+// pointer with index, local array of structs
+gpu fn kopie(p: *dram Punkt) -> u32 {
+    for i in 0..N {
+        lokal[i].x = p[i].x;
+        lokal[i].y = p[i].y;
+        lokal[i].farbe = p[i].farbe;
+    }
+    return lokal[2].farbe + lokal[0].farbe + sizeof(Punkt);
+}
+// Jerry: struct in DRAM (STORE with protective load)
+dsp fn jerry(p: *dram Punkt, v: i32) -> i32 {
+    p[1].y = v;
+    return p[1].y + p[0].x;
+}
+
+// Order: in the simulator the data stays between the tests; kopie and zeiger read before feldsumme writes
+test einzel(5) == 8;
+test kopie(gegner) == 24;
+test zeiger(gegner, 4) == 84;
+test feldsumme(100) == 124;
+test jerry(gegner, 77) == 78;

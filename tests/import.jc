@@ -1,0 +1,12 @@
+// Several source files. Each file is included once, paths relative to the importing file.
+import "import/gegner.jc";
+import "import/treffer.jc";   // imports gegner.jc again: not a second time
+
+gpu fn runde(schaden: u32) -> u32 {
+    let a: u32 = treffer(0, schaden);
+    let b: u32 = treffer(1, schaden);
+    return a + b + lebende() * 16;
+}
+
+test runde(3) == 34;
+test runde(9) == 16;

@@ -1,0 +1,32 @@
+// Interrupt example: Tom's timer counts while main computes; Jerry plays a square wave through the I2S interrupt.
+// Main code runs in register bank 1, handlers in bank 0, nothing is saved.
+// Build: python tools/jcbuild.py examples/irq.jc --run 30
+
+gpu irq pit 2000 fn tick() {
+    ticks[0] += 1;
+}
+
+gpu fn main() -> u32 {
+    var s: u32 = 0;
+    for i in 0..20000 {
+        s += i ^ (s >> 3);
+    }
+    return ticks[0];
+}
+
+dsp irq i2s 22050 fn tone() {
+    let p: *io u32 = $F1A148;
+    var v: u32 = $3000;
+    if (count[0] & 32) != 0 { v = $D000; }
+    p[0] = v;
+    p[1] = v;
+    count[0] += 1;
+}
+
+dsp fn dsp_main() -> u32 {
+    while count[0] < 2000 { }
+    return count[0];
+}
+
+data ticks: local u32[1];
+data count: local u32[1];

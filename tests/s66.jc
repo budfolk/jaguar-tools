@@ -1,0 +1,33 @@
+// Measurement request: loops over an array, local and in DRAM, to attribute the deviation of framelocal (with local
+// data: model 1383, Jaguar 1251 cycles per pass) to single instruction sequences. Evaluation as for the acceptance tests.
+data lt: local u32[32];
+data dt: dram u32[32];
+
+// read, modify, write, read again at once (load; or; addq; store; load; add; cmp; jump; addq); |= keeps the value independent of the number of runs
+gpu fn l_rmw(s0: u32) -> u32 { var s: u32 = s0; for i in 0..32 { lt[i] |= i; s += lt[i]; } return s; }
+// read, modify, write
+gpu fn l_rw(s0: u32) -> u32 { for i in 0..32 { lt[i] |= i; } return s0; }
+// read only
+gpu fn l_ld(s0: u32) -> u32 { var s: u32 = s0; for i in 0..32 { s += lt[i]; } return s; }
+// write only
+gpu fn l_st(s0: u32) -> u32 { for i in 0..32 { lt[i] = i; } return s0; }
+// write, read again at once
+gpu fn l_sl(s0: u32) -> u32 { var s: u32 = s0; for i in 0..32 { lt[i] = i; s += lt[i]; } return s; }
+// the same in DRAM
+gpu fn d_rmw(s0: u32) -> u32 { var s: u32 = s0; for i in 0..32 { dt[i] |= i; s += dt[i]; } return s; }
+gpu fn d_rw(s0: u32) -> u32 { for i in 0..32 { dt[i] |= i; } return s0; }
+gpu fn d_ld(s0: u32) -> u32 { var s: u32 = s0; for i in 0..32 { s += dt[i]; } return s; }
+gpu fn d_st(s0: u32) -> u32 { for i in 0..32 { dt[i] = i; } return s0; }
+gpu fn d_sl(s0: u32) -> u32 { var s: u32 = s0; for i in 0..32 { dt[i] = i; s += dt[i]; } return s; }
+
+// readers first (arrays still zero), so the values do not depend on the order
+test l_ld(1);
+test d_ld(1);
+test l_st(1);
+test d_st(1);
+test l_sl(1);
+test d_sl(1);
+test l_rw(1);
+test d_rw(1);
+test l_rmw(1);
+test d_rmw(1);

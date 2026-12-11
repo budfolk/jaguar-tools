@@ -1,0 +1,70 @@
+// Acceptance stage 4: calls between jc functions, inlined.
+
+// small building blocks
+gpu fn clampi(x: i32, lo: i32, hi: i32) -> i32 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    return x;
+}
+
+gpu fn zeile(x: i32, y: i32, z: i32, a: i32, b: i32, c: i32) -> i32 {
+    return mac(x, a, y, b, z, c) >> 14;
+}
+
+// Rotate a corner and clamp it to the screen: two levels inlined
+gpu fn projiziere(p: *local i32, q: *local i32, mt: *local i32, n: u32) -> i32 {
+    let m00 = mt[0]; let m01 = mt[1]; let m02 = mt[2];
+    let m10 = mt[3]; let m11 = mt[4]; let m12 = mt[5];
+    var s: i32 = 0;
+    for i in 0..n {
+        let x = p[3 * i];
+        let y = p[3 * i + 1];
+        let z = p[3 * i + 2];
+        let sx = clampi(zeile(x, y, z, m00, m01, m02) + 160, 0, 319);
+        let sy = clampi(zeile(x, y, z, m10, m11, m12) + 120, 0, 239);
+        q[i] = (sy << 16) | sx;
+        s += sx + sy;
+    }
+    return s;
+}
+
+// helper function without a result
+gpu fn setze(p: *local u32, v: u32) {
+    *p = v;
+}
+
+gpu fn fuellen2(p: *local u32, n: u32, v: u32) -> u32 {
+    var q = p;
+    for i in 0..n {
+        setze(q, v ^ i);
+        q += 4;
+    }
+    return p[n - 1];
+}
+
+// Jerry: sum with inlined clamping (like sat16s, by hand)
+dsp fn begrenzt(x: i32) -> i32 {
+    if x > 32767 { return 32767; }
+    if x < -32768 { return -32768; }
+    return x;
+}
+
+dsp fn mischen(a: *local i32, b: *local i32, n: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..n {
+        s += begrenzt(a[i] + b[i]);
+    }
+    return s;
+}
+
+data matrix: local i32[9] = { 16384, -8000, 300, 1234, 16000, -555, 77, -99, 16383 };
+data punkte: local i32[48] = { 10, 20, 30, -50, 70, 90, 100, -100, 50, 1, 2, 3, 400, 500, 600, 7, 8, 9, -1, -2, -3, 11, 12, 13,
+                               10, 20, 30, -5, 7, 9, 900, -900, 500, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, -2, -3, 11, 12, 13 };
+data schirm: local i32[16];
+data ziel: local u32[32];
+data ja: local i32[16] = { 30000, -30000, 5, 7, 20000, -20000, 1, 2, 3, 4, 32767, -32768, 0, 0, 100, -100 };
+data jb: local i32[16] = { 30000, -30000, 5, 7, 20000, -20000, 1, 2, 3, 4, 1, -1, 0, 0, 100, -100 };
+
+test projiziere(punkte, schirm, matrix, 8);
+test fuellen2(ziel, 32, 1000) == 1015;
+test mischen(ja, jb, 16) == 41;

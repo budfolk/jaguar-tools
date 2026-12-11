@@ -1,0 +1,35 @@
+// Example program for the program build: Tom and Jerry compute at the same time, the 68000 starts both, waits and
+// puts the results into the result block. Build: python tools/jcbuild.py examples/demo.jc --run
+
+// Tom: fetch a table from DRAM into local RAM with the blitter, rotate the points, checksum
+gpu fn rotate(p: *local i32, n: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..n {
+        let x = p[3 * i];
+        let y = p[3 * i + 1];
+        let z = p[3 * i + 2];
+        s += mac(x, 16384, y, -8000, z, 300) >> 14;
+    }
+    return s;
+}
+
+gpu fn main() -> i32 {
+    blit_copy(points_l, points_d, 48);
+    blit_wait();
+    return rotate(points_l, 16);
+}
+
+// Jerry: sum with division
+dsp fn dsp_main() -> i32 {
+    var s: i32 = 0;
+    for i in 0..16 {
+        s += jvals[i] / 3;
+    }
+    return s;
+}
+
+data points_d: dram i32[48] = { 10, 20, 30, -50, 70, 90, 100, -100, 50, 1, 2, 3, 400, 500, 600, 7, 8, 9, -1, -2, -3,
+                                11, 12, 13, 10, 20, 30, -5, 7, 9, 900, -900, 500, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, -2,
+                                -3, 11, 12, 13 };
+data points_l: local i32[48];
+data jvals: local i32[16] = { 300, -300, 9, 12, 33, 66, 99, -99, 1000, 2000, 3, 6, 9, 12, 15, 18 };

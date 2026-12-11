@@ -1,0 +1,38 @@
+// sprite() and sprite_off() write the template of an OP sprite (two phrases) into bild_spr.
+screen bild: 320 x 240 rgb16 sprites 4;
+data img: dram u32[128];
+
+gpu fn setze(x: i32, y: i32) -> u32 {       // height, y and x of the template
+    sprite(1, img, 16, 16, x, y);
+    return bild_spr[5] ^ bild_spr[7];
+}
+gpu fn daten(y: i32) -> u32 {                // first line shown, in bytes from the image start
+    sprite(2, img, 16, 16, 8, y);
+    let a: u32 = img;
+    return (bild_spr[8] >> 8) - a;
+}
+gpu fn fest() -> u32 {                       // all arguments constant
+    sprite(3, img, 16, 16, 100, 50);
+    return bild_spr[13] ^ bild_spr[15] ^ bild_spr[14];
+}
+gpu fn nur(x: i32, y: i32) -> u32 {         // the cost of one sprite() with a variable position
+    sprite(1, img, 16, 16, x, y);
+    return 0;
+}
+gpu fn aus() -> u32 {
+    sprite(0, img, 16, 16, 10, 10);
+    sprite_off(0);
+    return bild_spr[1];
+}
+
+test setze(100, 50) == $4014C344;            // $40320 ^ $4010C064
+test setze(-8, 232) == $4012C178;            // height 8, y 232, x = -8 & $FFF: $20E80 ^ $4010CFF8
+test setze(320, 50) == $4010C260;            // off the right edge, height 0: $320 ^ $4010C140
+test setze(-16, 50) == $4010CCD0;         // off the left edge: height 0: $320 ^ $4010CFF0
+test setze(100, -4) == $4013C064;            // top: 12 lines from y 0: $30000 ^ $4010C064
+test setze(100, 240) == $4010CF64;           // below: height 0, y stays: $F00 ^ $4010C064
+test daten(-4) == 128;
+test daten(20) == 0;
+test fest() == $40144344;
+test aus() == 0;
+test nur(100, 50) == 0;

@@ -1,0 +1,29 @@
+// Real calls: the same computation with call fn and inlined, for measuring on hardware
+gpu call fn quad(x: i32, y: i32) -> i32 {
+    let a = imul16(x, x);
+    let b = imul16(y, y);
+    return a + b + 3;
+}
+gpu fn summe(n: u32, k: i32) -> i32 {
+    var s: i32 = 0;
+    var i: u32 = 0;
+    while i < n {
+        s += quad(k, 2) + k;
+        k += 1;
+        i += 1;
+    }
+    return s;
+}
+gpu fn summe_e(n: u32, k: i32) -> i32 {
+    var s: i32 = 0;
+    var i: u32 = 0;
+    while i < n {
+        s += imul16(k, k) + 4 + 3 + k;
+        k += 1;
+        i += 1;
+    }
+    return s;
+}
+test summe(10, 3) == 790;
+test summe_e(10, 3) == 790;
+test quad(3, 4) == 28;

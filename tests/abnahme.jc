@@ -1,0 +1,129 @@
+// Acceptance stage 1: jc functions for Tom and Jerry, cycles and values checked against the simulator.
+
+// Sum over an array in local RAM (pointer advances, counter counts down)
+gpu fn summe(p: *local u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    while n != 0 {
+        s += *p;
+        p += 4;
+        n -= 1;
+    }
+    return s;
+}
+
+// Dot product with 16-bit factors (imult)
+gpu fn dot(a: *local i32, b: *local i32, n: u32) -> i32 {
+    var s: i32 = 0;
+    for i in 0..n {
+        s += imul16(a[i], b[i]);
+    }
+    return s;
+}
+
+// Clamp brightness (sat8, Tom only)
+gpu fn hell(p: *local i32, n: u32, d: i32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n {
+        s += sat8(p[i] + d);
+    }
+    return s;
+}
+
+// Mean with division (unsigned DIV, 16 cycles until the quotient)
+gpu fn mittel(p: *local u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    var k = n;
+    while k != 0 {
+        s += *p;
+        p += 4;
+        k -= 1;
+    }
+    return s / n;
+}
+
+// Count set bits (loop with data dependency, jumps)
+gpu fn bits(x: u32) -> u32 {
+    var c: u32 = 0;
+    while x != 0 {
+        if x & 1 { c += 1; }
+        x >>= 1;
+    }
+    return c;
+}
+
+// Smallest element, signed (signed compare: two xor, no overflow flag)
+gpu fn kleinstes(p: *local i32, n: u32) -> i32 {
+    var m: i32 = p[0];
+    for i in 1..n {
+        var v = p[i];
+        if v < m { m = v; }
+    }
+    return m;
+}
+
+// Fill an array and read it back (STORE sequences)
+gpu fn fuellen(p: *local u32, n: u32, v: u32) -> u32 {
+    var q = p;
+    for i in 0..n {
+        *q = v + i;
+        q += 4;
+    }
+    return p[n - 1];
+}
+
+// Linear congruence with constants (multiply by constant via shifts, held movei)
+gpu fn zufall(x: u32, n: u32) -> u32 {
+    for i in 0..n {
+        x = x * 69 + 12345;
+        x ^= x >> 7;
+    }
+    return x;
+}
+
+// The same on Jerry (same cycles in the core)
+dsp fn summe_j(p: *local u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    while n != 0 {
+        s += *p;
+        p += 4;
+        n -= 1;
+    }
+    return s;
+}
+
+dsp fn bits_j(x: u32) -> u32 {
+    var c: u32 = 0;
+    while x != 0 {
+        if x & 1 { c += 1; }
+        x >>= 1;
+    }
+    return c;
+}
+
+dsp fn mittel_j(p: *local u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    var k = n;
+    while k != 0 {
+        s += *p;
+        p += 4;
+        k -= 1;
+    }
+    return s / n;
+}
+
+data feld: local u32[16] = { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3 };
+data va: local i32[8] = { 100, -200, 300, -400, 500, -600, 700, -800 };
+data vb: local i32[8] = { 7, -7, 7, -7, 3, -3, 3, -3 };
+data ziel: local u32[32];
+
+test summe(feld, 16) == 80;
+test dot(va, vb, 8) == 14800;
+test hell(va, 8, 50) == 915;
+test mittel(feld, 16) == 5;
+test bits($F0F0F00F) == 16;
+test kleinstes(va, 8) == -800;
+test fuellen(ziel, 32, 1000) == 1031;
+test zufall(1, 16) == 2893942920;
+test summe_j(feld, 16) == 80;
+test bits_j($F0F0F00F) == 16;
+test mittel_j(feld, 16) == 5;

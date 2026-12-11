@@ -1,0 +1,61 @@
+// Sprite example: eight boxes fly over a blue screen and bounce off the edges. All game logic runs on Tom; the
+// boxes are Object Processor sprites, so nothing is drawn or erased per frame: Tom only writes eight sprite
+// templates (position), the 68000 copies them into the object list in the vertical blank.
+// `screen ... sprites 8` creates the list; sprite(i, image, w, h, x, y) sets sprite i (16 bits per pixel, width a
+// multiple of 4, pixel value 0 is transparent, a higher i is in front), sprite_off(i) hides it.
+// Build: python tools/jcbuild.py examples/sprites.jc
+// Run:   jagrun examples/build/sprites.cof --frames 120 --shot sprites.png
+// The program ends after 100 frames and returns x * 256 + y of box 0. Pad 1 moves box 7 (the white one).
+
+screen scr: 320 x 240 rgb16 sprites 8;
+
+struct Box { x: i32, y: i32, dx: i32, dy: i32 }
+data box: local Box[8];
+data img: dram u32[1024];                 // 8 images of 16 x 16 pixels, 128 longwords each
+
+gpu fn main() -> u32 {
+    blit_fill(scr, 38400, $07C007C0);     // blue background, drawn once
+    blit_wait();
+    for i in 0..8 {
+        // one colour per box: red, green and blue bits from the number (rgb16: red 15..11, blue 10..6, green 5..0)
+        var c: u32 = $0821;
+        if (i & 1) != 0 { c |= $F800; }
+        if (i & 2) != 0 { c |= $003F; }
+        if (i & 4) != 0 { c |= $07C0; }
+        if i == 7 { c = $FFFF; }
+        var p: *dram u32 = img;
+        p += i << 9;
+        for k in 0..128 { p[k] = (c << 16) | c; }
+        for k in 2..6 { p[k * 8 + 2] = 0; p[k * 8 + 3] = 0; }   // a transparent hole: the background shows through
+        box[i].x = 20 + i * 36;
+        box[i].y = 10 + i * 24;
+        box[i].dx = 1 + (i & 3);
+        box[i].dy = 1 + ((i >> 1) & 3);
+    }
+    var f: u32 = 0;
+    frame {                               // one pass per field; the build reports its cycles against the field time
+        if f == 100 { break; }
+        let t = pad(0);
+        for i in 0..7 {
+            var x: i32 = box[i].x + box[i].dx;
+            var y: i32 = box[i].y + box[i].dy;
+            if x < 0 { x = 0; box[i].dx = 0 - box[i].dx; }
+            if x > 304 { x = 304; box[i].dx = 0 - box[i].dx; }
+            if y < 0 { y = 0; box[i].dy = 0 - box[i].dy; }
+            if y > 224 { y = 224; box[i].dy = 0 - box[i].dy; }
+            box[i].x = x;
+            box[i].y = y;
+        }
+        if (t & PAD_LEFT) != 0 { box[7].x -= 4; }
+        if (t & PAD_RIGHT) != 0 { box[7].x += 4; }
+        if (t & PAD_UP) != 0 { box[7].y -= 4; }
+        if (t & PAD_DOWN) != 0 { box[7].y += 4; }
+        for i in 0..8 {
+            var p: *dram u32 = img;
+            p += i << 9;
+            sprite(i, p, 16, 16, box[i].x, box[i].y);
+        }
+        f += 1;
+    }
+    return (box[0].x << 8) + box[0].y;
+}

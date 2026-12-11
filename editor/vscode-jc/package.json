@@ -1,0 +1,23 @@
+{
+  "name": "jc-jaguar",
+  "displayName": "jc for the Atari Jaguar",
+  "description": "Syntax colours, comments and brackets for jc, the language for the Jaguar's Tom and Jerry processors (jagcc)",
+  "version": "0.1.0",
+  "publisher": "jaguar-tools",
+  "license": "MIT-0",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "jc",
+        "aliases": ["jc", "jc (Jaguar)"],
+        "extensions": [".jc"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "jc", "scopeName": "source.jc", "path": "./syntaxes/jc.tmLanguage.json" }
+    ]
+  }
+}

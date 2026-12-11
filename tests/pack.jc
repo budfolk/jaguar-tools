@@ -1,0 +1,47 @@
+// Packed fields. One enemy in two longwords instead of six: bytes, words and bit fields share longwords,
+// the first field is in the high bits. Reading and writing with shift and mask.
+struct Gegner {
+    x: i16, y: i16,                       // longword 0
+    leben: u8, art: u4, aktiv: u1, richtung: i3, punkte: u16   // longword 1
+}
+const ANZAHL = 4;
+data gegner: dram Gegner[ANZAHL] = {
+    100, -50, 3, 2, 1, -1, 500,
+    -20,  30, 9, 1, 1,  2, 250,
+      7,   8, 0, 5, 0, -4, 0,
+    -300, 400, 255, 15, 1, 3, 65535 };
+data lokal: local Gegner = { -1, 2, 200, 9, 1, -2, 1000 };
+
+// Sum over all active enemies (reading i16, u1, i3)
+gpu fn summe() -> i32 {
+    var s: i32 = 0;
+    for i in 0..ANZAHL {
+        if gegner[i].aktiv != 0 { s += gegner[i].x + gegner[i].y + gegner[i].richtung; }
+    }
+    return s;
+}
+
+// Writing: replace and change a field, neighbor fields stay
+gpu fn treffer(i: u32, schaden: u32) -> u32 {
+    gegner[i].leben -= schaden;
+    gegner[i].punkte += 10;
+    gegner[i].richtung = 0 - gegner[i].richtung;
+    return gegner[i].leben * 65536 + gegner[i].punkte + gegner[i].art * 16777216;
+}
+
+// local RAM: the same fields without byte instructions
+gpu fn lokal_test(d: i32) -> i32 {
+    lokal.x += d;
+    lokal.aktiv = 0;
+    lokal.art = lokal.art + 3;
+    return (lokal.x << 20) + (lokal.y << 16) + (lokal.leben << 8) + (lokal.art << 4) + lokal.aktiv + lokal.richtung + lokal.punkte;
+}
+
+dsp fn jerry_test(i: u32) -> i32 {
+    return gegner[i].x - gegner[i].y + gegner[i].punkte;
+}
+
+test summe() == 164;
+test treffer(1, 4) == 17105156;
+test lokal_test(6) == 5426342;
+test jerry_test(0) == 650;

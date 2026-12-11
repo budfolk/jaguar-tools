@@ -1,0 +1,17 @@
+screen bild: 320 x 240 rgb16;
+data tab: dram u32[64];
+data gross: dram u32[256];
+data zeiger: dram u32[16];
+gpu fn summe(p: *dram u32) -> u32 { var s: u32 = 0; for i in 0..16 { s += p[i]; } return s; }
+gpu fn main() -> u32 {
+    var f: u32 = 0;
+    var s: u32 = 0;
+    frame {
+        if f == 20 { break; }
+        for i in 0..64 { tab[i] += i; s += tab[i]; }
+        gross[f] = s;
+        s += summe(zeiger);
+        f += 1;
+    }
+    return s;
+}

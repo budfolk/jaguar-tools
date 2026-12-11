@@ -1,0 +1,27 @@
+// gfx.jc - picture and sound for main.c. jc_init() (called by main.c) sets up the screen, the sprites, the joypads
+// and Jerry's sound mixer; main.c calls the functions below on Tom through jc_gpu_call.
+// Pictures and sounds in assets\ become data here (build\assets.jc): assets\ship.png -> `ship`, in C JC_DRAM_ship.
+
+import "build/assets.jc";
+
+screen scr: 320 x 240 rgb16 sprites 8;   // 320 x 240 pixels, 16-bit colour, 8 hardware sprites on top
+sound mix: 22050 voices 4;                // Jerry mixes 4 voices at 22050 Hz
+
+// fill the whole screen with one colour (two rgb16 pixels per longword)
+gpu fn clear(colour: u32) -> u32 {
+    blit_fill(scr, 38400, colour);
+    blit_wait();
+    return 0;
+}
+
+// sprite i (0..7) shows the 16 x 16 picture at `img` at x, y (signed; off the screen is fine)
+gpu fn show(i: u32, img: *dram u32, x: i32, y: i32) -> u32 {
+    sprite(i, img, 16, 16, x, y);
+    return 0;
+}
+
+// the sound assets\blip.wav on voice 0, at its own pitch
+gpu fn beep() -> u32 {
+    play(0, blip, blip_len, $10223, 200);
+    return 0;
+}

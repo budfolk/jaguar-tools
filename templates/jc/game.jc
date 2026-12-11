@@ -1,0 +1,58 @@
+// game.jc - your Jaguar game: catch the falling stars with the ship (pad left and right).
+// Everything here runs on Tom, the Jaguar's fast RISC processor; the 68000 only refreshes the picture.
+//
+// Build and start:   build.bat run       (or: python build.py run)
+// Cartridge image:   build.bat cart      -> build\game.j64 for GameDrive, MiSTer or a burned cartridge
+// Pictures and sounds in assets\ (PNG, WAV) are converted on every build; their names become data names here:
+// assets\ship.png -> `ship` (16 x 16 pixels, rgb16), assets\blip.wav -> `blip` (blip_len samples, see build\gen).
+
+import "build/assets.jc";
+
+screen scr: 320 x 240 rgb16 sprites 8;   // 320 x 240 pixels, 16-bit colour, 8 hardware sprites on top
+sound mix: 22050 voices 4;                // Jerry mixes 4 voices at 22050 Hz
+
+const STARS = 6;
+const SHIP_Y = 208;
+
+struct Star { x: i32, y: i32, dy: i32 }
+data stars: local Star[6];                // in Tom's own RAM: no bus traffic
+
+gpu fn main() -> u32 {
+    blit_fill(scr, 38400, $02040204);    // dark blue background (rgb16: red 15..11, blue 10..6, green 5..0)
+    blit_wait();
+    var x: i32 = 152;                     // the ship
+    var score: u32 = 0;
+    var seed: u32 = 1234;
+    for i in 0..STARS {
+        stars[i].x = 16 + i * 50;
+        stars[i].y = 0 - i * 40;
+        stars[i].dy = 1 + (i & 1);
+    }
+    frame {                               // one pass per picture (60 per second)
+        let t = pad(0);
+        if (t & PAD_LEFT) != 0 && x > 0 { x -= 4; }
+        if (t & PAD_RIGHT) != 0 && x < 304 { x += 4; }
+        for i in 0..STARS {
+            var sy: i32 = stars[i].y + stars[i].dy;
+            var sx: i32 = stars[i].x;
+            var hit: u32 = 0;
+            if sy > SHIP_Y - 14 && sy < SHIP_Y + 14 && sx > x - 14 && sx < x + 14 { hit = 1; }
+            if hit != 0 {
+                score += 1;
+                play(0, blip, blip_len, $10223, 200);   // $10223: the sound at its own pitch
+            }
+            if hit != 0 || sy > 240 {
+                seed ^= seed << 13;                     // new place at the top (xorshift random numbers)
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                sx = 8 + mul16((seed >> 16) & 255, 288) >> 8;
+                sy = 0 - 16;
+            }
+            stars[i].x = sx;
+            stars[i].y = sy;
+            sprite(1 + i, star, 16, 16, sx, sy);
+        }
+        sprite(0, ship, 16, 16, x, SHIP_Y);
+    }
+    return score;
+}

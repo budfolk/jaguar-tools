@@ -1,0 +1,20 @@
+// Work for Jerry: Tom starts a Jerry function with `start`, does its own work meanwhile and picks up the
+// result with `finish`. Both compute the same sum of quotients; main returns both results added.
+dsp fn quot_j(n: u32, k: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n { s += ((i << 3) - i + k) / 13; }
+    return s;
+}
+
+gpu fn quot_t(n: u32, k: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n { s += ((i << 3) - i + k) / 13; }
+    return s;
+}
+
+gpu fn main() -> u32 {
+    start quot_j(400, 5);
+    let a = quot_t(400, 9);
+    let b = finish quot_j();
+    return a + b;
+}

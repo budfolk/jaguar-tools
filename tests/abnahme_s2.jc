@@ -1,0 +1,94 @@
+// Acceptance stage 2: accesses to DRAM and Tom registers, Tom and Jerry.
+
+// Sum over an array in DRAM: load used right after (16 cycles on Tom, 28 on Jerry)
+gpu fn dsumme(p: *dram u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    while n != 0 {
+        s += *p;
+        p += 4;
+        n -= 1;
+    }
+    return s;
+}
+
+// Two loads before use ("two loads, then both used": 10 per load)
+gpu fn dpaar(p: *dram u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n {
+        let a = p[2 * i];
+        let b = p[2 * i + 1];
+        s += a ^ b;
+    }
+    return s;
+}
+
+// Copy DRAM -> local RAM
+gpu fn holen(q: *local u32, p: *dram u32, n: u32) -> u32 {
+    for i in 0..n {
+        q[i] = p[i];
+    }
+    return q[n - 1];
+}
+
+// Fill DRAM (STOREs in a row, 4 cycles)
+gpu fn dfuellen(p: *dram u32, n: u32, v: u32) -> u32 {
+    var q = p;
+    for i in 0..n {
+        *q = v + i;
+        q += 4;
+    }
+    return p[n - 1];
+}
+
+// Two arrays alternately from different pages (page change on every access)
+gpu fn wechsel(a: *dram u32, b: *dram u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n {
+        s += a[i] - b[i];
+    }
+    return s;
+}
+
+// Jerry: the same over its 16-bit bus
+dsp fn dsumme_j(p: *dram u32, n: u32) -> u32 {
+    var s: u32 = 0;
+    while n != 0 {
+        s += *p;
+        p += 4;
+        n -= 1;
+    }
+    return s;
+}
+
+// Jerry writes longwords to DRAM: jagcc adds a load from its own RAM after every STORE
+dsp fn dfuellen_j(p: *dram u32, n: u32, v: u32) -> u32 {
+    var q = p;
+    for i in 0..n {
+        *q = v + i * 65537;
+        q += 4;
+    }
+    return p[n - 1];
+}
+
+dsp fn holen_j(q: *local u32, p: *dram u32, n: u32) -> u32 {
+    for i in 0..n {
+        q[i] = p[i];
+    }
+    return q[n - 1];
+}
+
+data dfeld: dram u32[64] = { 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3, 8, 4, 6, 2, 6, 4, 3, 3, 8, 3, 2, 7, 9, 5,
+                              0, 2, 8, 8, 4, 1, 9, 7, 1, 6, 9, 3, 9, 9, 3, 7, 5, 1, 0, 5, 8, 2, 0, 9, 7, 4, 9, 4, 4, 5, 9, 2 };
+data dziel: dram u32[600];
+data dfern: dram u32[16] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+data lziel: local u32[64];
+data jziel: local u32[64];
+
+test dsumme(dfeld, 32) == 155;
+test dpaar(dfeld, 16);
+test holen(lziel, dfeld, 32) == 5;
+test dfuellen(dziel, 64, 1000) == 1063;
+test wechsel(dfeld, dfern, 16) == 64;
+test dsumme_j(dfeld, 32) == 155;
+test dfuellen_j(dziel, 16, 7) == 983062;
+test holen_j(jziel, dfeld, 16) == 3;

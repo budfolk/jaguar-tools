@@ -1,0 +1,42 @@
+// Measurement request: pieces from tests/struct.jc to attribute the deviations (einzel +7.0 %, kopie +4.3 %,
+// feldsumme +2.7 % model against hardware) to single instruction sequences. Evaluation as for the acceptance tests.
+const N = 4;
+struct Punkt { x: i32, y: i32, farbe: u32 }
+data held: local Punkt = { 10, -20, 3 };
+data gegner: dram Punkt[N] = { 1, 2, 3,  4, 5, 6,  7, 8, 9,  -10, 11, 12 };
+data lokal: local Punkt[N];
+
+// local, base register: three loads in a row (load (r14); load (r14+1); load (r14+2); add; add)
+gpu fn l3() -> i32 { return held.x + held.y + held.farbe; }
+// two loads
+gpu fn l2() -> i32 { return held.x + held.y; }
+// load, compute, store at the same indexed slot
+gpu fn rmw1(d: i32) -> i32 { held.y = held.y >> 1; return d; }
+// the same without an index (slot 0)
+gpu fn rmw0(d: i32) -> i32 { held.x += d; return d; }
+// both in a row (store (r14); load (r14+1))
+gpu fn rmw01(d: i32) -> i32 { held.x += d; held.y = held.y >> 1; return d; }
+// read DRAM in the loop, one field and three fields
+gpu fn d1(p: *dram Punkt) -> i32 { var s: i32 = 0; for i in 0..N { s += p[i].x; } return s; }
+gpu fn d3(p: *dram Punkt) -> i32 { var s: i32 = 0; for i in 0..N { s += p[i].x + p[i].y + p[i].farbe; } return s; }
+// read DRAM, write locally (copy), one field and three fields
+gpu fn k1(p: *dram Punkt) -> u32 { for i in 0..N { lokal[i].x = p[i].x; } return 0; }
+gpu fn k3(p: *dram Punkt) -> u32 { for i in 0..N { lokal[i].x = p[i].x; lokal[i].y = p[i].y; lokal[i].farbe = p[i].farbe; } return 0; }
+// read DRAM and write back (field sum)
+gpu fn w1(k: u32) -> u32 { for i in 0..N { gegner[i].farbe = gegner[i].farbe + k; } return 0; }
+// Jerry: STORE to DRAM with a protective load, then two loads
+dsp fn js(p: *dram Punkt, v: i32) -> i32 { p[1].y = v; return v; }
+dsp fn jl(p: *dram Punkt) -> i32 { return p[1].y + p[0].x; }
+
+test l3();
+test l2();
+test rmw1(5);
+test rmw0(5);
+test rmw01(5);
+test d1(gegner);
+test d3(gegner);
+test k1(gegner);
+test k3(gegner);
+test w1(0);
+test js(gegner, 77);
+test jl(gegner);

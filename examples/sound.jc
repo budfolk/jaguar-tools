@@ -1,0 +1,21 @@
+// Sound example: Jerry mixes four voices at 22050 Hz through the I2S interrupt, Tom starts them.
+// Build and listen: python tools/jcbuild.py examples/snd.jc --run 120, then
+// jagrun examples/build/snd.cof --frames 120 --wav snd.wav
+import "sound_data.jc";
+
+sound snd: 22050 voices 4;
+
+gpu fn main() -> u32 {
+    play_loop(0, hum, 50, $10000, 40, 0);   // square wave, quiet, loops
+    play8(3, voice, 2000, $5DA7, 256);       // 8-bit clip at 8000 Hz: step 8000 / 21867.5 in 16.16
+    var n: u32 = 0;
+    for k in 0..6 {
+        play(1 + (k & 1), ping, 2000, $10000 + (k << 12), 200);   // pitch rises by 1/16 each time
+        let t = snd_blocks[0];
+        n += 1;
+        // wait 100 mixed blocks (64 samples each, 0.29 s)
+        while snd_blocks[0] - t < 100 { }
+    }
+    voice_off(0);
+    return n;
+}

@@ -1,0 +1,18 @@
+fn klein(x: u32) -> u32 { return x + x; }
+fn gross(n: u32, k: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n { s += ((i << 3) - i + k) / 13; }
+    return s;
+}
+fn satt(x: i32) -> u32 { let y: u32 = sat16s(x); return y; }
+gpu fn main() -> u32 {
+    start klein(21);
+    let a = finish klein();
+    start gross(400, 5);
+    start satt(70000);
+    var t: u32 = 0;
+    for i in 0..300 { t += (i * 3 + 1) / 7; }
+    let b = finish gross();
+    let c = finish satt();
+    return a + b + c + t;
+}

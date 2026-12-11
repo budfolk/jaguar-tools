@@ -1,0 +1,39 @@
+// Timing: examples/jobs.jc, divisions in local RAM
+// Tom stamps HC/VC around A (both on Tom) and B (one on Jerry with start/finish). main returns tA << 16 | tB in
+// cycles; s68_chk[0], [1] hold the two sums of A and B (must be equal). Compare with jagcc --build (prediction).
+dsp fn quot_j(n: u32, k: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n { s += ((i << 3) - i + k) / 13; }
+    return s;
+}
+gpu fn quot_t(n: u32, k: u32) -> u32 {
+    var s: u32 = 0;
+    for i in 0..n { s += ((i << 3) - i + k) / 13; }
+    return s;
+}
+data s68_chk: dram u32[2];
+
+// HC/VC as in the frame meter: cycles = half lines x 845 + HC, across the field end + 442780
+gpu fn cycles_since(t0: u32) -> u32 {
+    let hv: *io u32 = $F00004;
+    let t1: u32 = *hv;
+    var d: i32 = mul16(t1 & $7FF, 845) + ((t1 >> 16) & $3FF) - mul16(t0 & $7FF, 845) - ((t0 >> 16) & $3FF);
+    if d < 0 { d += 442780; }
+    return d;
+}
+
+gpu fn main() -> u32 {
+    let hv: *io u32 = $F00004;
+    let a0: u32 = *hv;
+    let x1 = quot_t(400, 5);
+    let x2 = quot_t(400, 9);
+    let ta = cycles_since(a0);
+    let b0: u32 = *hv;
+    start quot_j(400, 5);
+    let y2 = quot_t(400, 9);
+    let y1 = finish quot_j();
+    let tb = cycles_since(b0);
+    s68_chk[0] = x1 + x2;
+    s68_chk[1] = y1 + y2;
+    return (ta << 16) | tb;
+}
