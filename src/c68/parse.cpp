@@ -4,6 +4,8 @@
 // Layout as GCC m68k-elf -m68000: alignment at most 2, enum without negative values = unsigned int.
 #include "parse.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <map>

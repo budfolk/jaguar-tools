@@ -2,6 +2,7 @@
 // symbols (defined ones in definition order, then external), string table, then 4 zero bytes.
 // Relocation entry: address, then (symbol number<<8) | flag bits: 0x80 pc-relative, length<<5, 0x10 extern,
 // 0x04 OP data address, 0x01 MOVEI (words swapped). Symbol number without extern: 4 text, 6 data, 8 BSS.
+#include <cstdint>
 #include <algorithm>
 
 #include "asm_impl.h"

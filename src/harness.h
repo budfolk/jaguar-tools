@@ -1,6 +1,7 @@
 // Measurement frame: builds a measurement program from the test lines (same format as the lab's main.s and its
 // RISC generator) plus a prediction from the simulator.
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 #include "program.h"

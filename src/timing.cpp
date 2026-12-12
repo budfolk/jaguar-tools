@@ -1,4 +1,5 @@
 #include "timing.h"
+#include <cstdint>
 #include <algorithm>
 #include <cstdlib>
 #include <string>

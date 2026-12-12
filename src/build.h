@@ -2,6 +2,7 @@
 // 68000 start-up, loading of the RISC images, mailboxes in local RAM and a fixed call interface for 68000 code
 // (also gcc C). No code from lab frames, Virtual Jaguar or the Atari BIOS.
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 #include "program.h"

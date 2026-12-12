@@ -11,6 +11,7 @@
 // subqmod/addqmod. A movei keeps its position modulo 4 (otherwise the block is not taken). A block is taken only
 // if the timing model says at least one cycle less and no TRM bug 13 case (write through ALU or
 // load, directly followed by move/moveq to the same register) newly appears.
+#include <cstdint>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>

@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 // Unit tests: timing model against the hardware sequences (same method as the measurement lab:
 // 256 iterations, empty loop subtracted) and translation + simulator against expected values.

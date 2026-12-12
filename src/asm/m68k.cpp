@@ -2,6 +2,7 @@
 // absolute addresses long, except with .w; bra without size = word; add/sub/and/or/cmp #x,Dn as <ea>,Dn with # source;
 // #x to a memory destination as ADDI/SUBI/ANDI/ORI/CMPI/EORI; eor #x,Dn as EORI; destination An as ADDA/SUBA/CMPA/MOVEA;
 // cmp (Ay)+,(Ax)+ as CMPM; (An,Xn) without displacement = 0(An,Xn.w).
+#include <cstdint>
 #include <cctype>
 
 #include "asm_impl.h"

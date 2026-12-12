@@ -1,5 +1,6 @@
 // jagcc: compiler for Atari Jaguar RISC code (Tom, Jerry), based on measurements on hardware. Usage: jagcc --help
 #include "common/jagver.h"
+#include <cstdint>
 #include <algorithm>
 #include <cmath>
 #include <iomanip>

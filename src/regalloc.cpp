@@ -2,6 +2,7 @@
 // Extra edges keep TRM bug 13 from arising through allocation: a value written by an
 // arithmetic, load or divide instruction never gets the same register as a MOVE/MOVEQ directly after it
 // (this sequence writes wrong, every time).
+#include <cstdint>
 #include <algorithm>
 #include <map>
 #include <set>

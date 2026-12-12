@@ -2,6 +2,7 @@
 // against rmac 2.5.2: reg1 = bits 9..5, reg2 = bits 4..0; load/store: reg1 = address;
 // (r14+n) with n in longwords in the field; shlq stores 32-n (TRM); MOVEI: word, then longword with the low word first;
 // without -n rmac inserts a NOP before a MOVEI directly after JUMP/JR (warning "MOVEI following JUMP").
+#include <cstdint>
 #include <cctype>
 
 #include "asm_impl.h"

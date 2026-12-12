@@ -1,6 +1,7 @@
 // Machine-level function: basic blocks with JRISC instructions (MIR), first with virtual, after allocation with real
 // registers.
 #pragma once
+#include <cstdint>
 #include <map>
 #include <set>
 #include <string>

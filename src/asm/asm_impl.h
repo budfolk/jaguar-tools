@@ -2,6 +2,7 @@
 #pragma once
 #include "jasm.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <set>

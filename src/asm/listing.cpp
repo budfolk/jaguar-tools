@@ -1,6 +1,7 @@
 // jagasm: listing (-l, readable like rmac -l, for jagrun --lst) and errata warnings after
 // assembly. Own code. Both read only the processed lines (macros expanded, skipped conditionals
 // without bytes) and do not change any output bytes.
+#include <cstdint>
 #include <cctype>
 #include <cstdio>
 #include <map>

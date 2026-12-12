@@ -1,6 +1,7 @@
 // Simulator: runs the generated program (lines after register allocation) with values and computes the clocks with the
 // timing model (timing.h). Arithmetic rules as in the core (TRM: positive sh = right, normi 0 = -32, quotient
 // unsigned). Reports emulated hardware errors that would hit on real silicon.
+#include <cstdint>
 #include <algorithm>
 #include <bit>
 #include <cstdio>

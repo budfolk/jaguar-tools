@@ -1,5 +1,6 @@
 // jagc: output as rmac source: frame and register saving, operands, peephole improvements,
 // data (initializers as dc.b/dc.l with address references), literals, top-level asm (gas -> rmac).
+#include <cstdint>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>

@@ -2,6 +2,7 @@
 // (Briggs/George test), optimistic coloring that prefers copy partners, and spilling to frame slots
 // (directly as an operand where the instruction takes memory; otherwise a short helper register with load/store).
 // Data class d0-d7 (K=8), address class a0-a4, a6 (K=6); a5 and sp are fixed.
+#include <cstdint>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

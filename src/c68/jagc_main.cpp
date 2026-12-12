@@ -2,6 +2,7 @@
 //   jagc -S [-I dir] [-isystem dir] [-D x[=y]] file.c [-o out.s]   rmac source
 //   jagc -E [-I dir] [-isystem dir] [-D x[=y]] file.c [-o out.i]
 //   jagc --ppcmp gcc.i [switches as above] file.c   token comparison with gcc -E
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <sstream>

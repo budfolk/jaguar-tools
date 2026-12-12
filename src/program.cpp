@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <cstdlib>
 #include "program.h"
 #include <algorithm>

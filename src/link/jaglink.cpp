@@ -9,6 +9,7 @@
 //   reads it itself): labels from text, data, BSS and absolute labels in Tom's and Jerry's local RAM (this is how rmac
 //   stores labels after .org $F03000), without local .labels. -m also writes OUTPUT.map (sections, all symbols by
 //   address, with object file). --no-sym turns the .sym off.
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>

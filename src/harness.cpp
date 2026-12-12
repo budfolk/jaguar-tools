@@ -1,4 +1,5 @@
 #include "harness.h"
+#include <cstdint>
 #include <algorithm>
 #include <sstream>
 

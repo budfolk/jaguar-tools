@@ -4,6 +4,7 @@
 // Without -4 strictly left to right, with -4 C precedence.
 #include "asm_impl.h"
 
+#include <cstdint>
 #include <cctype>
 
 namespace jasm {

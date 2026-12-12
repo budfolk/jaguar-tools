@@ -1,5 +1,6 @@
 // Block layout and instruction scheduling. The scheduler orders each basic block so that the timing model (timing.h) gives
 // the fewest clocks, and fills the delay slot with an instruction of the block ("always fill the delay slot").
+#include <cstdint>
 #include <algorithm>
 #include <functional>
 #include <map>

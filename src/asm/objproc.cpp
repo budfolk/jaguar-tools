@@ -1,6 +1,7 @@
 // jagasm: object processor lists (.objproc). Field layout as documented for the blitter and OP, checked against
 // rmac output: link = address of the next object (after .org), YPOS field = 2*y (half lines),
 // relocatable data address: upper longword = address<<8, relocation with flag bit 4 (0x44).
+#include <cstdint>
 #include <cctype>
 
 #include "asm_impl.h"

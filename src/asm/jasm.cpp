@@ -1,5 +1,6 @@
 // jagasm: core (sources, lines, symbols, directives, macros, conditionals, sections, fix-ups).
 // Behaviour follows probes against rmac 2.5.2 from the outside; no rmac code.
+#include <cstdint>
 #include <functional>
 
 #include "asm_impl.h"

@@ -1,4 +1,5 @@
 #include "advise.h"
+#include <cstdint>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

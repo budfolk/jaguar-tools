@@ -2,6 +2,7 @@
 // Calling convention as gcc m68k-elf: arguments right to left on the
 // stack, 4 bytes each (smaller ones right-aligned), 64 bit high word first; result in d0 (64 bit d0:d1), structs of
 // 1, 2, 4, 8 bytes in d0/d1, larger ones via a1; d0/d1/a0/a1 free, a5 fixed (global register variable).
+#include <cstdint>
 #include <algorithm>
 #include <array>
 #include <cstdlib>

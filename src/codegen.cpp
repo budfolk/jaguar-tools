@@ -1,6 +1,7 @@
 // Code generation: syntax tree -> MIR with virtual registers. Picks the cheapest instruction forms (addq/subq/moveq,
 // shifts instead of multiplies, bset/bclr), keeps constants in registers in loops and shapes
 // loops so that the backward jump goes through a register (jump 3 instead of jr 4 clocks).
+#include <cstdint>
 #include <cstdlib>
 #include <algorithm>
 #include <bit>
