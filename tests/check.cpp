@@ -1803,26 +1803,30 @@ data dg: dram u32[4] = { 0, 0, 1000, 0 };
     }
 }
 
-// the line-blit test program in the simulator, expectations from its generator script
+// the line-blit test program in the simulator, expectations from its generator script; E153: blitg7v.jc runs the
+// same blits with values from variables and expressions (intermediate values must not be overwritten)
 void blit_g7_values() {
-    std::ifstream in(std::string(JC_TESTS) + "/blitg7.jc");
-    std::stringstream ss;
-    ss << in.rdbuf();
-    try {
-        Unit u = parse("blitg7.jc", ss.str());
-        const std::vector<Compiled> fs = compile_auto(u, {});
-        Harness h = make_harness(u, fs, Cpu::Gpu);
-        int n = 0;
-        for (const Pred& pr : h.preds) {
-            if (!pr.has_expect) continue;
-            ++n;
-            CHECK(pr.r0_first == pr.expect, "blitg7 %s: %08X instead of %08X", pr.text.c_str(), pr.r0_first, pr.expect);
-            CHECK(pr.first.st.blits > 0, "blitg7 %s: no blit", pr.text.c_str());
-            for (const auto& hw : pr.first.hw) CHECK(false, "blitg7 %s: hardware error %s", pr.text.c_str(), hw.c_str());
+    for (const auto& [file, want] : {std::pair<const char*, int>{"blitg7.jc", 8}, {"blitg7v.jc", 5}}) {
+        std::ifstream in(std::string(JC_TESTS) + "/" + file);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        try {
+            Unit u = parse(file, ss.str());
+            const std::vector<Compiled> fs = compile_auto(u, {});
+            Harness h = make_harness(u, fs, Cpu::Gpu);
+            int n = 0;
+            for (const Pred& pr : h.preds) {
+                if (!pr.has_expect) continue;
+                ++n;
+                CHECK(pr.r0_first == pr.expect, "%s %s: %08X instead of %08X", file, pr.text.c_str(), pr.r0_first,
+                      pr.expect);
+                CHECK(pr.first.st.blits > 0, "%s %s: no blit", file, pr.text.c_str());
+                for (const auto& hw : pr.first.hw) CHECK(false, "%s %s: hardware error %s", file, pr.text.c_str(), hw.c_str());
+            }
+            CHECK(n == want, "%s: %d tests instead of %d", file, n, want);
+        } catch (const CompileError& e) {
+            CHECK(false, "%s: %s", file, e.what());
         }
-        CHECK(n == 8, "blitg7: %d tests instead of 8", n);
-    } catch (const CompileError& e) {
-        CHECK(false, "blitg7: %s", e.what());
     }
 }
 

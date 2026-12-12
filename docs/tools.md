@@ -125,6 +125,7 @@ known one: `game.jc:12: unknown name PAD_LFT`, `    did you mean PAD_LEFT?`.
 | `python tools/jagnote.py TUNE.txt [--lang jc]` | music: notes (`C4:2 E4 G4:4 -`) to pitch steps and lengths for jc's `play`, with a player in jc |
 | `python tools/framecheck.py GAME.jc` | frame budget: jagcc's prediction against jagrun |
 | `python tools/speedcheck.py [--md]` | the same two jobs in C on the 68000 and jc on Tom, cycles from jagrun's profile |
+| `python tools/piccheck.py [--jagrun PATH]` | builds the drawing examples, runs them in jagrun and looks at the screenshot: a fill where colour and black alternate over 6 or more pixels is reported as DOTTED |
 | `python tools/optcheck.py` | checks a `jagasm --opt` result |
 | `python tools/b13scan.py FILE.s [--late]` | hardware bug 13 and late writers in JRISC sources |
 

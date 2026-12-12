@@ -1037,8 +1037,29 @@ int main(int argc, char** argv) {
                         if (x.src->cpu == c) now += code_bytes(x);
                     std::string rep;
                     if (tries >= 4 || now <= e.over || !fit_budget(fs, c, now - e.over, rep)) {
-                        std::fprintf(stderr, "%s", rep.c_str());
-                        throw;
+                        // E154: main message first, then the largest functions (feedback: the budget line came
+                        // before "too large", and only --report showed the size per function)
+                        std::vector<std::pair<uint32_t, std::string>> big;
+                        for (const Compiled& x : fs)
+                            if (x.src->cpu == c) big.emplace_back(code_bytes(x), x.src->name);
+                        std::sort(big.begin(), big.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                        std::string m = std::string(e.what()) + " (" + std::to_string(e.over) + " bytes over)\n";
+                        m += "  largest functions on " + std::string(e.dsp ? "Jerry" : "Tom") + " (code bytes, " +
+                             std::to_string(now) + " in all):\n";
+                        for (size_t k = 0; k < big.size() && k < 8; ++k) {
+                            char ln[160];
+                            std::snprintf(ln, sizeof ln, "    %6u  %s\n", unsigned(big[k].first), big[k].second.c_str());
+                            m += ln;
+                        }
+                        if (big.size() > 8) m += "    ... " + std::to_string(big.size() - 8) + " more\n";
+                        std::string r = rep;
+                        while (!r.empty() && r.back() == '\n') r.pop_back();
+                        if (!r.empty()) m += "  smaller variants tried: " + r + "\n";
+                        m += e.dsp ? "  ways out: move work to Tom or put large local data into DRAM"
+                                   : "  ways out: mark rarely called functions `gpu overlay fn` (loaded from DRAM when "
+                                     "called), move work to Jerry, or put large local data into DRAM";
+                        m += "; jagcc --report shows cycles per function";
+                        throw TooBig(e.dsp, e.over, m);
                     }
                     std::fprintf(stderr, "%s too large by %u bytes, smaller variants:\n%s", e.dsp ? "Jerry" : "Tom",
                                  unsigned(e.over), rep.c_str());
@@ -1104,7 +1125,7 @@ int main(int argc, char** argv) {
             const auto& o = src.origin[size_t(e.line - 1)];
             at = src.files[size_t(o.first)] + ":" + std::to_string(o.second);
         }
-        if (at.empty()) at = in + ":" + std::to_string(e.line);
+        if (at.empty()) at = e.line >= 1 ? in + ":" + std::to_string(e.line) : in;  // E154: no line, no ":0"
         std::fprintf(stderr, "%s: %s\n", at.c_str(), e.what());
         // the line itself and, for an unknown name, the most similar known one (typo)
         std::vector<std::string> lines;

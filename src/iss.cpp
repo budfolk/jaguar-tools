@@ -254,13 +254,14 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
         int64_t uy = (int64_t(int16_t(breg[3] >> 16)) << 16) | (breg[6] >> 16);
         const int64_t dux = (int64_t(int16_t(breg[7] & 0xFFFF)) << 16) | (breg[8] & 0xFFFF);
         const int64_t duy = (int64_t(int16_t(breg[7] >> 16)) << 16) | (breg[8] >> 16);
-        const uint32_t patd = breg[26];
         for (int k = 0; k < n; ++k) {
             const int32_t x = dx + k;
             const uint32_t da = D.addr(x, dy);
             const int lane = ((x - px0) % ppp + ppp) % ppp;
             const int64_t ph = (x - px0) / ppp;
-            const uint32_t pat = bits == 32 ? patd : (patd >> (32 - bits)) & pmask;  // pattern: highest pixel of the phrase
+            // E153: pattern per lane from the 64-bit B_PATD (lane 0 = highest bits of $F02268, big endian). Before E153
+            // every pixel used the topmost one, so a half-set pattern (every second pixel) went unnoticed.
+            const uint32_t pat = (breg[26 + lane * bits / 32] >> (32 - bits - lane * bits % 32)) & pmask;
             uint32_t v = 0;
             bool write = true;
             switch (m) {

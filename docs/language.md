@@ -122,10 +122,10 @@ screen scr: 320 x 240 rgb16 sprites 8;     // with 1 to 62 sprites on top
 ## Blitter (Tom)
 
 ```
-blit_fill(dest, n, value);                 // fill n longwords (two 16-bit pixels each)
+blit_fill(dest, n, value);                 // fill n longwords (two 16-bit pixels each: $F800F800)
 blit_copy(dest, src, n);                   // copy n longwords (n even, addresses on 8 bytes)
 blit_wait();                               // wait until the blitter is done
-blit_span(image, width, depth, x, y, n, colour);              // n pixels of one line
+blit_span(image, width, depth, x, y, n, colour);              // n pixels of one line; colour = one pixel ($F800)
 blit_gouraud(image, width, x, y, n, colour, i, di);           // shaded line (CRY)
 blit_zspan(image, width, x, y, n, colour, i, di, z, dz);      // shaded line with a Z buffer
 blit_tex(image, width, depth, x, y, n, tex, twidth, u, v, du, dv);   // textured line

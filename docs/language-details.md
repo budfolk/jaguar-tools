@@ -60,7 +60,7 @@ Blitter (Tom only):
 - `blit_copy(dest, src, n)`: copy n long words (n even, 2 to 65534; addresses aligned to 8 bytes, `data` is aligned
   accordingly). Starts the blit and returns immediately; a destination in Tom's RAM is written through the write
   mirror +$8000. Source and destination: DRAM, cartridge (source only), Tom's RAM, Jerry's RAM.
-- `blit_fill(dest, n, value)`: fill n long words with `value`, in DRAM or in Tom's RAM (`*local`, through the write
+- `blit_fill(dest, n, value)`: fill n long words with `value` (16-bit pixels: give the colour twice, `$F800F800`), in DRAM or in Tom's RAM (`*local`, through the write
   mirror +$8000, 1.02 cycles per long word).
 - `blit_wait()`: wait until the blitter is idle. Every blit waits by itself first; the test harness waits after every
   test.
@@ -68,6 +68,10 @@ Blitter (Tom only):
 Spans on images (one line per call, destination in DRAM, `image` aligned to 8 bytes, `width` a
 blitter width such as 64, 256, 320; positions in pixels):
 - `blit_span(image, width, depth, x, y, n, color)`: fill n pixels from (x, y); depth 16 (via A1) or 8 / 32 (via A2).
+  `color` is one pixel in the image depth (16 bits: `$F800`); jagcc keeps the low `depth` bits and repeats them over
+  the phrase, so `$F800F800` gives the same picture. A constant or a variable both work (a variable drew only every
+  second pixel before E153). The same holds for the `key` of blit_sprite. Unlike this, `blit_fill` takes a whole
+  long word: two 16-bit pixels (`$F800F800`).
 - `blit_gouraud(image, width, x, y, n, color, i, di)`: 16-bit CRY, upper byte from `color`, intensity i (16.16) rises
   by di per pixel and saturates at 0 and 255.
 - `blit_zspan(image, width, x, y, n, color, i, di, z, dz)`: like blit_gouraud with a Z buffer (16 bits, z and dz

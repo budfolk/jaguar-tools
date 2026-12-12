@@ -1419,15 +1419,22 @@ private:
     Val pos(const Val& x, const Val& y) {  // (y << 16) | (x & $FFFF)
         return binop("|", binop("<<", y, konst(16)), binop("&", x, konst(0xFFFF)));
     }
+    // E153: binop continues computing in the register of an intermediate value. An intermediate value that is used
+    // more than once must be kept, otherwise its first use overwrites it (blit_span with the color from a variable:
+    // shlq #16 destroyed the low half, or r6,r6, every second pixel was missing).
+    static Val keep(Val v) {
+        v.temp = false;
+        return v;
+    }
     Val replicate(const Val& c, int bits) {  // Color across the whole phrase (B_PATD)
         if (bits == 32) return c;
-        Val v = binop("&", c, konst(bits == 16 ? 0xFFFF : 0xFF));
-        if (bits == 8) v = binop("|", v, binop("<<", v, konst(8)));
+        Val v = keep(binop("&", c, konst(bits == 16 ? 0xFFFF : 0xFF)));
+        if (bits == 8) v = keep(binop("|", v, binop("<<", v, konst(8))));
         return binop("|", v, binop("<<", v, konst(16)));
     }
     // Lane values: lane 0 is the left pixel of the phrase of x: base = a - (x & 3) * d
     Val lane_base(const Val& a, const Val& d, const Val& x) {
-        const Val off = binop("&", x, konst(3));
+        const Val off = keep(binop("&", x, konst(3)));
         const Val m1 = binop("-", konst(0), binop("&", off, konst(1)));
         const Val m2 = binop("-", konst(0), binop("&", binop(">>", off, konst(1)), konst(1)));
         return binop("-", binop("-", a, binop("&", d, m1)), binop("&", binop("<<", d, konst(1)), m2));
@@ -1440,7 +1447,7 @@ private:
         auto need = [&](size_t k, const char* sig) {
             if (e.args.size() != k) err(n + sig);
         };
-        auto a = [&](size_t k) { return expr(*e.args[k]); };
+        auto a = [&](size_t k) { return keep(expr(*e.args[k])); };  // E153: some arguments are used more than once
         // Registers: destination pointer fields per kind; st(address, value)
         std::vector<std::pair<uint32_t, Val>> regs;
         // Capture the values at once: binop continues computing in temporary registers (the next lane would overwrite the previous)
@@ -1498,18 +1505,18 @@ private:
             // Intensity 16.16, lanes and B_IINC to 24 bit (above that a color gradient); every span new
             // (the lanes otherwise keep counting)
             const Val ib = lane_base(i, di, x);
-            Val l = ib;
+            Val l = keep(ib);
             for (int k = 0; k < 4; ++k) {
                 put(B_I3 + 4u * uint32_t(3 - k), binop("&", l, konst(0xFFFFFF)));
-                if (k < 3) l = binop("+", l, di);
+                if (k < 3) l = keep(binop("+", l, di));
             }
             put(B_IINC, binop("&", binop("<<", di, konst(2)), konst(0xFFFFFF)));
             if (z) {
                 const Val zv = a(8), dz = a(9);
-                Val zl = lane_base(zv, dz, x);
+                Val zl = keep(lane_base(zv, dz, x));
                 for (int k = 0; k < 4; ++k) {
                     put(B_Z3 + 4u * uint32_t(3 - k), zl);
-                    if (k < 3) zl = binop("+", zl, dz);
+                    if (k < 3) zl = keep(binop("+", zl, dz));
                 }
                 put(B_ZINC, binop("<<", dz, konst(2)));
                 cmd = 0x00113038u;  // PATDSEL|GOURD|GOURZ|DSTEN|DSTENZ|DSTWRZ|ZMODEGT (DSTEN is required)

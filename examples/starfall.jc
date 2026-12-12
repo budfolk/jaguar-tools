@@ -4,8 +4,8 @@
 // rocks are Object Processor sprites, the score is drawn into the frame buffer with the blitter only when it
 // changes, and Jerry mixes the sound effects (8-bit clips) on its own.
 // Build: python tools/jcbuild.py examples/starfall.jc
-// Play:  jagemu examples/build/sternfall.cof (arrows, Z = A); test run without a window:
-//        jagrun examples/build/sternfall.cof --frames 900 --pad 30:a+left,200:a+right,400:a,600:none --shot-every 300 sf
+// Play:  jagemu examples/build/starfall.cof (arrows, Z = A); test run without a window:
+//        jagrun examples/build/starfall.cof --frames 900 --pad 30:a+left,200:a+right,400:a,600:none --shot-every 300 sf
 import "starfall_data.jc";
 
 screen scr: 320 x 240 rgb16 sprites 24;
