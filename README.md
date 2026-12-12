@@ -43,9 +43,7 @@ The walk-through is [docs/first-game.md](docs/first-game.md), the language is in
 ## Working with an AI agent
 
 Coding agents (Claude Code, Cursor, Copilot and others) can read everything about the Jaguar and these tools at
-<https://atari-jaguar.com/ai/>: start with `/llms.txt` or `/ai/start.md`. For agents that read skills there is one
-skill folder with a `SKILL.md`: <https://atari-jaguar.com/ai/atari-jaguar-dev-skill.zip>. Unpack it into the agent's
-skills folder (for Claude Code `~/.claude/skills/`). `jagrun PROGRAM --agent` gives the agent a JSON session with the
+<https://atari-jaguar.com/ai/>: start with `/llms.txt` or `/ai/start.md`. `jagrun PROGRAM --agent` gives the agent a JSON session with the
 emulator, `jagrun PROGRAM --advise` says what slows a program down.
 
 ## Folders
