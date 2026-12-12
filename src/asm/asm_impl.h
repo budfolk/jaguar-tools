@@ -69,6 +69,7 @@ class Assembler {
   // ---- messages
   [[noreturn]] void fail(const std::string& m);
   void warn(const std::string& m);
+  void warn_once(const std::string& m);  // the same message on the same line only once
   void warn_eqeq(const Cur& c);  // "==" in .if/.elseif
   std::string where() const;
 

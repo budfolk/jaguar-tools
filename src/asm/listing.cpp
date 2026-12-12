@@ -20,7 +20,7 @@ std::string strip_comment(const std::string& t) {
     char c = t[i];
     if (q) { if (c == q) q = 0; continue; }
     if (c == '"' || c == '\'') { q = c; continue; }
-    if (c == ';') return t.substr(0, i);
+    if (c == ';' || (c == '/' && i + 1 < t.size() && t[i + 1] == '/')) return t.substr(0, i);  // '//' comment as in rmac
   }
   return t;
 }

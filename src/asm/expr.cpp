@@ -287,6 +287,18 @@ Value Assembler::eval_node(const Expr& e, int i, bool final_pass) {
         if (a.s == S_UNDEF && b.s == S_UNDEF && a.ext == b.ext) { r.s = S_ABS; return r; }
         fail("difference of values from different sections");
       }
+      // rmac 2.5.2 shifts a label by its offset in the section and keeps the section relocation (expr.c SHL/SHR: the
+      // left value's attribute stays). The linker then adds the base unshifted, so the result is (offset<<n)+base
+      // instead of address<<n. Same bytes as rmac, plus a warning.
+      if ((n.op == OP_SHL || n.op == OP_SHR) && a.s != S_ABS && a.s != S_UNDEF && b.s == S_ABS) {
+        warn_once(std::string("shift of relocatable value: like rmac, the linker adds the section base unshifted "
+                              "(result is (offset") + (n.op == OP_SHL ? "<<" : ">>") + "n)+base, not address" +
+                  (n.op == OP_SHL ? "<<" : ">>") + "n)");
+        r.v = (int64_t)(n.op == OP_SHL ? (y >= 64 ? 0 : x << y) : (y >= 64 ? 0 : x >> y));
+        r.s = a.s;
+        r.ext = nullptr;
+        return r;
+      }
       const bool cmp = n.op == OP_LT || n.op == OP_GT || n.op == OP_LE || n.op == OP_GE || n.op == OP_EQ ||
                        n.op == OP_NE;
       // comparing two labels of the same section is absolute (rmac; a 3D game's ".assert sflcell=mfloor+32768")

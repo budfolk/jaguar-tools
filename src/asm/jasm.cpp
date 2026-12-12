@@ -34,6 +34,10 @@ std::string Assembler::where() const {
 void Assembler::fail(const std::string& m) { throw AsmError{m}; }
 
 void Assembler::warn(const std::string& m) { msgs_.push_back(where() + ": warning: " + m); }
+void Assembler::warn_once(const std::string& m) {
+  std::string s = where() + ": warning: " + m;
+  if (std::find(msgs_.begin(), msgs_.end(), s) == msgs_.end()) msgs_.push_back(s);
+}
 // rmac does not know "==" in an expression: ".if X==0" evaluates only X and is silently false for X = 0.
 void Assembler::warn_eqeq(const Cur& c) {
   for (const char* q = c.p; q + 1 < c.end && *q != ';'; ++q)
@@ -490,6 +494,8 @@ static size_t comment_pos(const std::string& t) {
       continue;
     }
     if (c == ';') return i;
+    // '//' starts a comment as in rmac 2.5.2 (at the line start and at the start of every token)
+    if (c == '/' && i + 1 < t.size() && t[i + 1] == '/') return i;
   }
   return t.size();
 }
