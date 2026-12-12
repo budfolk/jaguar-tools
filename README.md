@@ -1,7 +1,7 @@
 # Jaguar tools
 
 Compilers, an assembler, a linker and a cartridge builder for the **Atari Jaguar**, from
-[Budfolk's Atari Jaguar Almanac](https://atari-jaguar.com/beta/). Plain C++20 without dependencies.
+[Budfolk's Atari Jaguar Almanac](https://atari-jaguar.com/). Plain C++20 without dependencies.
 
 | Program | What it does |
 |---|---|
@@ -17,7 +17,7 @@ affiliated with Atari. Written with AI assistance.
 ## Just use it
 
 Ready-made packages for Windows, Linux and macOS, together with the emulator:
-<https://atari-jaguar.com/beta/tools/>. The source of the emulator is not in this repository.
+<https://atari-jaguar.com/tools/>. The source of the emulator is not in this repository.
 
 ## Build
 

@@ -1,6 +1,6 @@
 // jagver: --version and --check-update for jagasm, jaglink, jagcart, jagcc, jagc.
 // Version and commit come from CMake (-DJAG_VERSION=20261210-0052 -DJAG_COMMIT=467a575; "dev" without the option).
-// --check-update fetches a text file only on request (default https://atari-jaguar.com/beta/downloads/version.txt,
+// --check-update fetches a text file only on request (default https://atari-jaguar.com/downloads/version.txt,
 // override with JAG_UPDATE_URL): line 1 "version X", line 2 "url ...". Output "up to date (X)", "newer version Y: URL",
 // "dev build (latest Y: URL)" or "cannot reach URL"; exit 0 (current or dev), 1 (newer one exists), 2 (unreachable).
 // file://PATH is read directly (for tests); http(s) uses WinHTTP on Windows (system library), otherwise curl.
@@ -19,7 +19,7 @@
 
 namespace jagver {
 
-inline const char* kDefaultUrl = "https://atari-jaguar.com/beta/downloads/version.txt";
+inline const char* kDefaultUrl = "https://atari-jaguar.com/downloads/version.txt";
 
 inline std::string version_line(const char* tool) {
   std::string s = std::string(tool) + " " + JAG_VERSION;

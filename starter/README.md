@@ -1,6 +1,6 @@
 # Jaguar starter
 
-Your first Atari Jaguar program, from **Budfolk's Atari Jaguar Almanac**: https://atari-jaguar.com/beta/learn/
+Your first Atari Jaguar program, from **Budfolk's Atari Jaguar Almanac**: https://atari-jaguar.com/learn/
 
 A 320 x 240 picture in 16-bit RGB, double buffered, 60 frames a second. Every frame the GPU tells the blitter to
 move eight bouncing boxes, clear the back buffer and fill the boxes; the Object Processor shows the finished
@@ -20,7 +20,7 @@ almanac's own tools and runs in its emulator; no other tool is needed.
 ## Build and run
 
 1. Get the Jaguar tools (assembler `jagasm`, linker `jaglink`, emulator `jagemu` and `jagrun`; Windows 10 or 11,
-   x86-64) from https://atari-jaguar.com/beta/emulator/getting-started.html and unpack them.
+   x86-64) from https://atari-jaguar.com/emulator/getting-started.html and unpack them.
 2. Put this folder next to the `jaguar-tools` folder or inside it. Anywhere else works too: set `JAGTOOLS` to the
    `jaguar-tools` folder or put its `bin` folder on your PATH.
 3. Run `build.bat run` (command prompt) or `./build.sh run` (Git Bash). Without `run` the scripts only build.
@@ -42,8 +42,8 @@ On a real console there are two ways:
 
 ## Where to go next
 
-The tutorial explains every part of `start.s`: https://atari-jaguar.com/beta/learn/
-Tested building blocks with measured costs: https://atari-jaguar.com/beta/learn/blocks.html
-The rules for real hardware in one page: https://atari-jaguar.com/beta/ai/start.md
+The tutorial explains every part of `start.s`: https://atari-jaguar.com/learn/
+Tested building blocks with measured costs: https://atari-jaguar.com/learn/blocks.html
+The rules for real hardware in one page: https://atari-jaguar.com/ai/start.md
 
 Made by Budfolk (https://youtube.com/@budfolk). If this helps your project, a credit is appreciated.

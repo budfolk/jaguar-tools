@@ -8,7 +8,7 @@ Every tool prints this list with `-h`, `--help` or `-?`. Options without a space
 | Option | Meaning |
 |---|---|
 | `--version` | One line on stdout: tool, package version, commit, e.g. `jagasm 20261210-0052 (467a575)`; `dev` for a build without a package version. |
-| `--check-update` | Only when asked: reads `https://atari-jaguar.com/beta/downloads/version.txt` (line 1 `version X`, line 2 `url ...`). Prints `up to date (X)` (exit 0), `newer version Y: URL` (exit 1), `dev build (latest Y: URL)` (exit 0) or `cannot reach URL` (exit 2). The environment variable `JAG_UPDATE_URL` replaces the address (also `file://`). |
+| `--check-update` | Only when asked: reads `https://atari-jaguar.com/downloads/version.txt` (line 1 `version X`, line 2 `url ...`). Prints `up to date (X)` (exit 0), `newer version Y: URL` (exit 1), `dev build (latest Y: URL)` (exit 0) or `cannot reach URL` (exit 2). The environment variable `JAG_UPDATE_URL` replaces the address (also `file://`). |
 
 The tools never contact the network on their own. Package builds set the version with
 `cmake -DJAG_VERSION=20261210-0052 -DJAG_COMMIT=467a575`; Windows uses WinHTTP from the system, no extra library.
