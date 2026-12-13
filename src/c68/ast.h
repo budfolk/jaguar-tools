@@ -49,6 +49,7 @@ struct Type {
 };
 
 bool is_integer(TypeP t);
+bool is_float(TypeP t);   // float, double, long double (E155: no arithmetic)
 bool is_unsigned(TypeP t);
 bool is_arith(TypeP t);
 bool is_scalar(TypeP t);

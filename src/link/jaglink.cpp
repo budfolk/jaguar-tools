@@ -44,6 +44,15 @@ bool load(const std::string& path, Obj& o) {
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   if (d.size() < 32 || rd32(&d[0]) != 0x107) { fprintf(stderr, "jaglink: not an a.out object: %s\n", path.c_str()); return false; }
   uint32_t t = rd32(&d[4]), da = rd32(&d[8]), b = rd32(&d[12]), s = rd32(&d[16]), tr = rd32(&d[24]), dr = rd32(&d[28]);
+  // E156: check the sizes in the header against the file (audit: a 32-byte file with 512 bytes of TEXT in the
+  // header was accepted and read outside the buffer)
+  auto bad = [&](const char* why) {
+    fprintf(stderr, "jaglink: damaged a.out object %s: %s\n", path.c_str(), why);
+    return false;
+  };
+  if (tr % 8 || dr % 8) return bad("relocation table size not a multiple of 8");
+  if (s % 12) return bad("symbol table size not a multiple of 12");
+  if ((uint64_t)32 + t + da + tr + dr + s > d.size()) return bad("section sizes in the header exceed the file");
   size_t p = 32;
   o.name = path;
   o.T.assign(d.begin() + p, d.begin() + p + t); p += t;
@@ -54,7 +63,11 @@ bool load(const std::string& path, Obj& o) {
   for (uint32_t i = 0; i < s / 12; ++i) {
     const uint8_t* e = &d[so + i * 12];
     uint32_t x = rd32(e);
-    std::string n((const char*)&d[st + x]);
+    if ((uint64_t)st + x >= d.size()) return bad("symbol name outside the string table");
+    const uint8_t* nb = &d[st + x];
+    const void* z = memchr(nb, 0, d.size() - (st + x));
+    if (!z) return bad("symbol name not terminated");
+    std::string n((const char*)nb, (const char*)z);
     o.syms.push_back({n, e[4], rd32(e + 8)});
   }
   o.bss = b;
@@ -116,6 +129,11 @@ int main(int argc, char** argv) {
   std::vector<Obj> objs(inputs.size());
   for (size_t i = 0; i < inputs.size(); ++i)
     if (!load(inputs[i], objs[i])) { fprintf(stderr, "jaglink: cannot read %s\n", inputs[i].c_str()); return 1; }
+  for (const std::string* a : {&a_t, &a_d, &a_b})
+    if (a->empty() || (*a != "x" && a->find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)) {
+      fprintf(stderr, "jaglink: -a expects three hex addresses or x, found '%s'\n", a->c_str());
+      return 2;
+    }
 
   // layout: text of all objects, then data, then BSS
   uint32_t tstart = (uint32_t)std::stoul(a_t, nullptr, 16);
@@ -127,6 +145,21 @@ int main(int argc, char** argv) {
   uint32_t bstart = a_b == "x" ? dstart + dsz : (uint32_t)std::stoul(a_b, nullptr, 16);
   uint32_t bsz = 0;
   for (auto& o : objs) { o.bb = bstart + bsz; bsz = align_up(bsz + o.bss, al); }
+  // E156: sections must not overlap (like rln 1.7.7: "Start of DATA inside TEXT segment", "BSS overlaps
+  // DATA segment"); previously jaglink wrote the program without a message
+  {
+    struct Rg { const char* n; uint64_t a, z; };
+    const Rg rg[3] = {{"TEXT", tstart, (uint64_t)tstart + tsz}, {"DATA", dstart, (uint64_t)dstart + dsz},
+                      {"BSS", bstart, (uint64_t)bstart + bsz}};
+    for (int i = 0; i < 3; ++i)
+      for (int j = i + 1; j < 3; ++j)
+        if (rg[i].z > rg[i].a && rg[j].z > rg[j].a && rg[i].a < rg[j].z && rg[j].a < rg[i].z) {
+          fprintf(stderr, "jaglink: %s ($%llX-$%llX) overlaps %s ($%llX-$%llX); check the addresses after -a\n", rg[j].n,
+                  (unsigned long long)rg[j].a, (unsigned long long)rg[j].z - 1, rg[i].n, (unsigned long long)rg[i].a,
+                  (unsigned long long)rg[i].z - 1);
+          return 1;
+        }
+  }
 
   // global symbols
   auto symaddr = [&](const Obj& o, uint8_t type, uint32_t v) -> uint32_t {
@@ -161,6 +194,11 @@ int main(int argc, char** argv) {
         base = sym == 4 ? o.tb : sym == 6 ? o.db - t : sym == 8 ? o.bb - t - d : 0;
       }
       int len = (fl >> 5) & 3;
+      if ((uint64_t)r.addr + (len == 2 ? 4 : len == 1 ? 2 : 1) > sec.size()) {  // E156
+        fprintf(stderr, "jaglink: relocation at $%X outside its section in %s\n", r.addr, o.name.c_str());
+        ++errs;
+        continue;
+      }
       uint8_t* p = &sec[r.addr];
       if (fl & 0x80) { fprintf(stderr, "jaglink: pc-relative relocation not supported\n"); ++errs; continue; }
       if (len == 2) {

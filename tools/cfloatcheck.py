@@ -1,0 +1,57 @@
+"""jagc and floating point (E155): every arithmetic, conversion or condition with float/double must fail with exit
+code 1 and the message "floating point is not supported"; declaring, copying, pointers and sizeof keep working.
+
+Reason (audit): `float fadd(float a, float b) { return a + b; }` produced `add.l` without an error, an integer sum
+of the bit patterns (1.0 + 1.0 = $7F000000, about 1.7e38).
+
+Usage: python tools/cfloatcheck.py
+"""
+import os, subprocess, sys, tempfile
+from pathlib import Path
+
+COMP = Path(__file__).resolve().parent.parent
+JAGC = COMP / "build" / ("jagc.exe" if os.name == "nt" else "jagc")
+
+REJECT = [
+    "float f(float a, float b) { return a + b; }",
+    "double f(double a, double b) { return a * b; }",
+    "int f(float a, float b) { return a < b; }",
+    "int f(float a) { return a; }",
+    "float f(int a) { return a; }",
+    "double f(float a) { return a; }",
+    "float f(float a) { return -a; }",
+    "void f(float a) { a++; }",
+    "void f(float *a) { --*a; }",
+    "void f(float *a, float b) { *a += b; }",
+    "int f(float a) { if (a) return 1; return 0; }",
+    "int f(float a) { while (a) return 1; return 0; }",
+    "int f(float a) { return !a; }",
+    "int f(float a, int b) { return a && b; }",
+    "int f(float a) { return a ? 1 : 2; }",
+    "float f(void) { return 1; }",
+    "int g(double); int f(float a) { return g(a); }",
+]
+ACCEPT = [
+    "float f(float a) { return a; }",
+    "struct P { float x, y; }; void f(struct P *d, const struct P *s) { *d = *s; d->x = s->y; }",
+    "float *f(float *p) { return p + 1; }",
+    "int f(void) { return sizeof(float) + sizeof(double); }",
+    "float g(float); float f(float a) { return g(a); }",
+]
+
+ok = bad = 0
+d = Path(tempfile.mkdtemp(prefix="cfloat"))
+for want_ok, cases in ((False, REJECT), (True, ACCEPT)):
+    for k, src in enumerate(cases):
+        f = d / f"t{int(want_ok)}_{k}.c"
+        f.write_text(src + "\n", encoding="utf-8")
+        r = subprocess.run([str(JAGC), "-S", str(f), "-o", str(f.with_suffix(".s"))], capture_output=True, text=True)
+        msg = r.stdout + r.stderr
+        good = r.returncode == 0 if want_ok else (r.returncode == 1 and "floating point is not supported" in msg)
+        if good:
+            ok += 1
+        else:
+            bad += 1
+            print(f"WRONG ({'accept' if want_ok else 'reject'}): {src}\n  rc {r.returncode}: {msg.strip()}")
+print(f"cfloatcheck: {ok} right, {bad} wrong")
+sys.exit(1 if bad else 0)

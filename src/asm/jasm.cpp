@@ -113,6 +113,15 @@ void Assembler::put16(Sect s, uint32_t off, uint32_t v) {
   d[off] = (uint8_t)(v >> 8);
   d[off + 1] = (uint8_t)v;
 }
+void Assembler::put_oplink(Sect s, uint32_t off, uint64_t addr) {  // E156
+  const auto& d = sections_[s].data;
+  uint64_t ph = 0;
+  for (int i = 0; i < 8; ++i) ph = ph << 8 | d[off + i];
+  ph = (ph & ~(0x7FFFFull << 24)) | ((addr >> 3) & 0x7FFFF) << 24;
+  put32(s, off, (uint32_t)(ph >> 32));
+  put32(s, off + 4, (uint32_t)ph);
+}
+
 void Assembler::put32(Sect s, uint32_t off, uint32_t v) {
   put16(s, off, v >> 16);
   put16(s, off + 2, v);
@@ -253,8 +262,14 @@ bool Assembler::apply_fix(FixKind k, Sect s, uint32_t off, const Value& v, int64
       put32(s, off, hi);
       return true;
     }
-    case F_OPLINK:
-      fail("OP link fixup not implemented yet");
+    case F_OPLINK: {
+      // E156: link field of an object (bits 24..42 of the first phrase = address >> 3), like rmac FU_OBJLINK; for
+      // branch/jump with a forward reference and the link of the bitmap before a scbitmap
+      if (v.s != S_ABS) fail("objproc: link address must be absolute (use .org in the object list)");
+      if (x & 7) fail("objproc: link address not on a phrase boundary");
+      put_oplink(s, off, (uint64_t)x);
+      return true;
+    }
   }
   (void)extra;
   return true;

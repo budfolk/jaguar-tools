@@ -2,7 +2,7 @@
 A jc source for Tom and Jerry can be part of the program: C's main() calls its functions.
 
 Usage: python tools/cbuild.py SOURCE.c [MORE.c | MORE.s | GPU.jc ...] [--out DIR] [-I DIR] [-D SYM[=VAL]]
-       [--run [FIELDS]] [--name NAME] [--cart]
+       [--run [FIELDS]] [--name NAME] [--cart] [--gcc GCC --with-gcc FILE.c ...]
 
   SOURCE.c   C sources (jagc) and 68000 assembler sources (jagasm), one of them with main()
   --cart     also write DIR/NAME.j64, a cartridge image with a signed boot block (tools/cofcart.py)
@@ -16,6 +16,11 @@ Usage: python tools/cbuild.py SOURCE.c [MORE.c | MORE.s | GPU.jc ...] [--out DIR
   -I, -D     include directories and macros for jagc and jagasm
   --run      then run it in jagrun for FIELDS fields (default 10) and read the result block: 'JCOK' (4A 43 4F 4B),
              main's return value, 0, runs
+  --gcc GCC  path of an m68k-elf gcc (or $JAGGCC); --with-gcc FILE.c (repeatable) compiles FILE.c with it instead of
+             jagc, for C that jagc does not handle (floating point, E155). cbuild runs gcc -m68000 -O2, links all gcc
+             objects with libgcc (soft float) by `ld -r` and converts the result with tools/elf2aout.py (E157); both
+             kinds of C use the same calling convention and call each other. --libgcc FILE overrides libgcc.a.
+  OBJ.o      ready objects: BSD a.out (jagasm -fb, rmac -fb) or ELF from gcc -c / ld -r (converted by elf2aout.py)
 
 What is linked (rt/ next to this script's folder):
   crt0.s     start: interrupts off, stack at $200000, Tom and Jerry stopped, .bss cleared, main() called, result block
@@ -75,6 +80,51 @@ def show_ram(mapfile):
         print(f"{m.group(1)}'s local RAM: {used} of {used + left} bytes used ({100 * used // (used + left)} %), {left} free")
 
 
+def gcc_part(a, files, out, name, incdirs, cdefs):
+    """gcc -c per file, ld -r with libgcc, elf2aout (E157); returns the a.out object."""
+    import elf2aout
+    if not a.gcc:
+        sys.exit("cbuild: --with-gcc needs --gcc PATH (an m68k-elf gcc) or $JAGGCC")
+    gcc = Path(a.gcc)
+    if not gcc.exists():
+        found = shutil_which(a.gcc)
+        if not found:
+            sys.exit(f"cbuild: gcc not found: {a.gcc}")
+        gcc = Path(found)
+    k = gcc.name.rfind("gcc")  # m68k-elf-gcc.exe -> m68k-elf-ld.exe, gcc.exe -> ld.exe
+    ld = gcc.with_name(gcc.name[:k] + "ld" + gcc.name[k + 3:]) if k >= 0 else gcc.with_name("ld")
+    if not ld.exists():
+        sys.exit(f"cbuild: linker next to gcc not found: {ld}")
+    flags = ["-B" + str(gcc.parent) + os.sep, "-m68000", "-O2", "-fomit-frame-pointer", "-fno-common",
+             "-isystem", str(RT / "include")] + [f"-I{d}" for d in incdirs] + cdefs
+    lib = Path(a.libgcc) if a.libgcc else None
+    if lib is None:
+        r = subprocess.run([str(gcc), "-m68000", "-print-libgcc-file-name"], capture_output=True, text=True)
+        cand = [Path(r.stdout.strip()), gcc.parent.parent / "lib" / "libgcc.a"]
+        lib = next((c for c in cand if c.is_absolute() and c.exists()), None)
+        if lib is None:
+            sys.exit("cbuild: libgcc.a not found (--libgcc FILE)")
+    elfs = []
+    for f in files:
+        e = out / (f.stem + ".gcc.elf")
+        run([gcc] + flags + ["-c", f, "-o", e])
+        elfs.append(e)
+    whole = out / (name + "_gcc_all.elf")
+    run([ld, "-r", "-o", whole] + elfs + [lib])
+    o = out / (name + "_gcc.o")
+    try:
+        o.write_bytes(elf2aout.convert(whole.read_bytes(), ("__",)))
+    except elf2aout.Err as e:
+        sys.exit(f"elf2aout: {whole}: {e}")
+    print(f"gcc: {', '.join(f.name for f in files)} with libgcc -> {o.name}")
+    return o
+
+
+def shutil_which(n):
+    import shutil
+    return shutil.which(n)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Build a C program for the Jaguar's 68000 with jagc into a .cof")
     ap.add_argument("src", nargs="+")
@@ -84,6 +134,9 @@ def main():
     ap.add_argument("-D", dest="defs", action="append", default=[])
     ap.add_argument("--run", nargs="?", const=10, type=int)
     ap.add_argument("--cart", action="store_true")
+    ap.add_argument("--gcc", default=os.environ.get("JAGGCC"))
+    ap.add_argument("--with-gcc", dest="gcc_src", action="append", default=[])
+    ap.add_argument("--libgcc")
     a = ap.parse_args()
     srcs = [Path(s).resolve() for s in a.src]
     out = Path(a.out).resolve() if a.out else srcs[0].parent / "build"
@@ -96,6 +149,16 @@ def main():
 
     def obj_of(src, stem):
         o = out / (stem + ".o")
+        if src.suffix.lower() == ".o":  # ready object: a.out stays, ELF is converted (E157)
+            head = src.read_bytes()[:4]
+            if head == b"\x7fELF":
+                import elf2aout
+                try:
+                    o.write_bytes(elf2aout.convert(src.read_bytes(), ("__",)))
+                except elf2aout.Err as e:
+                    sys.exit(f"elf2aout: {src}: {e}")
+                return o
+            return src
         if src.suffix.lower() == ".c":
             s = out / (stem + ".s")
             run([jagc, "-S", "-isystem", RT / "include"] + [f"-I{d}" for d in incdirs] + cdefs + [src, "-o", s])
@@ -125,6 +188,8 @@ def main():
         stem = s.stem if s.stem not in seen else f"{s.stem}_{len(seen)}"
         seen.add(stem)
         user.append(obj_of(s, stem))
+    if a.gcc_src:  # E157: C with gcc, one partial link with libgcc, then a.out
+        user.append(gcc_part(a, [Path(f).resolve() for f in a.gcc_src], out, name, incdirs, cdefs))
     rt = {n: obj_of(RT / f, "rt_" + Path(f).stem) for n, f in
           (("crt0", "crt0.s"), ("libc", "libc.c"), ("rt32", "jagrt32.s"), ("rt64", "jagrt.s"), ("end", "crt_end.s"))}
     cof = out / (name + ".cof")

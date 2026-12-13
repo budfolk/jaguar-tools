@@ -126,6 +126,10 @@ known one: `game.jc:12: unknown name PAD_LFT`, `    did you mean PAD_LEFT?`.
 | `python tools/framecheck.py GAME.jc` | frame budget: jagcc's prediction against jagrun |
 | `python tools/speedcheck.py [--md]` | the same two jobs in C on the 68000 and jc on Tom, cycles from jagrun's profile |
 | `python tools/piccheck.py [--jagrun PATH]` | builds the drawing examples, runs them in jagrun and looks at the screenshot: a fill where colour and black alternate over 6 or more pixels is reported as DOTTED |
+| `python tools/cfloatcheck.py` | jagc and floating point: every arithmetic, comparison, conversion or condition with float/double must fail with a clear message; declaring and copying must still work (E155) |
+| `python tools/linkcheck.py` | jaglink robustness: overlapping sections and damaged a.out objects must fail; a normal link must equal rln (E156) |
+| `python tools/elf2aout.py IN.elf OUT.o [--localize __]` | ELF32 m68k object (gcc -c or ld -r) to the BSD a.out object jaglink reads; used by cbuild.py --with-gcc (E157) |
+| `python tools/gcccheck.py [--gcc PATH]` | the gcc path: elf2aout+jaglink bytes equal to GNU ld, float/double C from gcc called from jagc C in jagrun (skipped without gcc) |
 | `python tools/optcheck.py` | checks a `jagasm --opt` result |
 | `python tools/b13scan.py FILE.s [--late]` | hardware bug 13 and late writers in JRISC sources |
 

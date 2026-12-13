@@ -101,6 +101,10 @@ class Assembler {
   void emit_bytes(const uint8_t* b, size_t n);
   void put16(Sect s, uint32_t off, uint32_t v);
   void put32(Sect s, uint32_t off, uint32_t v);
+  void put_oplink(Sect s, uint32_t off, uint64_t addr);  // E156: link field of an OP object
+  int last_obj_ = -1;           // E156: like rmac lastObjType (0 bitmap, 1 scbitmap, 2 gpuobj, 3 branch)
+  Sect last_obj_sect_ = S_TEXT;
+  uint32_t last_obj_off_ = 0;
   void pad_to(uint32_t align);  // alignment after the PC
   // store a value at the current position (with correction if needed)
   void emit_value(const Expr& e, FixKind k, int size_bytes, int64_t pcref = 0);

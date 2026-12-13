@@ -2496,6 +2496,9 @@ struct ISel {
         return V{Op::reg(r), Op(), true};
       }
     }
+    // E155: safety net behind the parser check: no integer instructions for floating point
+    if ((e->ty && is_float(e->ty)) || (e->a && e->a->ty && is_float(e->a->ty)) || (e->b && e->b->ty && is_float(e->b->ty)))
+      fail("internal: floating point operation reached code generation");
     switch (k) {
       case N_ADD: case N_SUB: case N_AND: case N_OR: case N_XOR: {
         V a = expr(e->a), b = expr(e->b);

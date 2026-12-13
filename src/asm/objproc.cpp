@@ -60,6 +60,18 @@ bool Assembler::objproc(const std::string& mn, Cur& c0) {
     return (uint64_t)v.v;
   };
   auto emit64 = [&](uint64_t v) { emit32((uint32_t)(v >> 32)); emit32((uint32_t)v); };
+  // E156: object with a link address; a forward reference is filled in at the end as in rmac (FU_OBJLINK)
+  auto emit_linked = [&](Expr& e, uint64_t rest) {
+    const uint32_t off = loc();
+    Value v = eval(e, false);
+    if (!v.ok) {
+      emit64(rest);
+      add_fixup(F_OPLINK, off, e, 0);
+      return;
+    }
+    if (v.s != S_ABS) fail("objproc: absolute value expected");
+    emit64((((uint64_t)v.v >> 3) & 0x7FFFF) << 24 | rest);
+  };
   // NOP like rmac: branch "YPOS $7FF < VC" (never taken) to the next object (matches rmac output)
   auto nop64 = [&]() { return (uint64_t)((pc_value() + 8) >> 3) << 24 | 2u << 14 | 0x7FFu << 3 | 3; };
 
@@ -71,9 +83,21 @@ bool Assembler::objproc(const std::string& mn, Cur& c0) {
   }
   if (mn == "bitmap" || mn == "scbitmap") {
     bool sc = mn == "scbitmap";
-    // NOP objects up to the alignment (bitmap: 16, scbitmap: 32 bytes)
-    uint32_t al = sc ? 32 : 16;
-    while (pc_value() % al) emit64(nop64());  // filler NOPs like rmac
+    // E156: alignment like rmac op.c (HandleBitmap/HandleScaledBitmap). Previously a loop filled with NOPs up to
+    // the boundary; if the object was not on 8 bytes, the boundary was never reached (endless loop, bad_alloc).
+    const int64_t pc0 = pc_value();
+    if (!sc && (pc0 & 0x0F)) {
+      warn("bitmap not on double phrase boundary");
+      emit64(nop64());  // rmac: exactly one NOP
+    } else if (sc && (pc0 & 0x1F)) {
+      warn("scaled bitmap not on quad phrase boundary");
+      // a bitmap before it links past the filler NOPs to this object (rmac FU_OBJLINK)
+      if (last_obj_ == 0) put_oplink(last_obj_sect_, last_obj_off_, (uint64_t)((pc0 + 0x18) & ~int64_t(0x1F)));
+      for (int n = (pc0 & 0x1F) == 0x08 ? 3 : (pc0 & 0x1F) == 0x10 ? 2 : (pc0 & 0x1F) == 0x18 ? 1 : 0; n > 0; --n)
+        emit64(nop64());
+    }
+    if ((pc_value() & 7) != 0) fail(std::string(sc ? "scbitmap" : "bitmap") + ": object not on a phrase boundary "
+                                    "(8 bytes); align the object list, for example with .phrase or .qphrase");
     flush_label();
     std::vector<Expr> es;
     // scbitmap: fields 6..8 (HSCALE, VSCALE, REMAINDER) are factors in 3.5 format as in rmac: value*32, also as a
@@ -119,6 +143,9 @@ bool Assembler::objproc(const std::string& mn, Cur& c0) {
     uint64_t p1 = (fp & 0x3F) << 49 | (flags & 0xF) << 45 | (idx & 0x7F) << 38 | (iw & 0x3FF) << 28 |
                   (dw & 0x3FF) << 18 | (pitch & 7) << 15 | (depth & 7) << 12 | (x & 0xFFF);
     uint32_t off = loc();
+    last_obj_ = sc ? 1 : 0;
+    last_obj_sect_ = cur_;
+    last_obj_off_ = off;
     Value dv = eval(es[0], false);
     if (dv.ok && dv.s == S_ABS) p0 |= ((uint64_t)dv.v >> 3) << 43;
     emit64(p0);
@@ -131,6 +158,7 @@ bool Assembler::objproc(const std::string& mn, Cur& c0) {
   }
   if (mn == "nop") {
     flush_label();
+    last_obj_ = 3;  // rmac HandleNOP
     emit64(nop64());
     return true;
   }
@@ -161,16 +189,17 @@ bool Assembler::objproc(const std::string& mn, Cur& c0) {
     if (!c.eat(',')) fail("branch: missing link address");
     std::vector<Expr> es;
     vals(1, es);
-    uint64_t l = absv(es[0]);
-    emit64(((l >> 3) & 0x7FFFF) << 24 | (cc & 7) << 14 | (yp & 0x7FF) << 3 | 3);
+    last_obj_ = 3;
+    emit_linked(es[0], (cc & 7) << 14 | (yp & 0x7FF) << 3 | 3);
     return true;
   }
   if (mn == "jump") {
     flush_label();
     std::vector<Expr> es;
     vals(1, es);
-    uint64_t l = absv(es[0]);
-    emit64(((l >> 3) & 0x7FFFF) << 24 | 3);
+    last_obj_ = 3;
+    // E156: like rmac "branch VC < 2047" (practically always taken); previously CC 0 with YPOS 0, so only at VC = 0
+    emit_linked(es[0], 1u << 14 | 0x7FFu << 3 | 3);
     return true;
   }
   if (mn == "gpuobj") {
@@ -178,6 +207,7 @@ bool Assembler::objproc(const std::string& mn, Cur& c0) {
     std::vector<Expr> es;
     vals(2, es);
     uint64_t y = es.size() > 0 ? absv(es[0]) : 0, d = es.size() > 1 ? absv(es[1]) : 0;
+    last_obj_ = 2;
     emit64(d << 14 | ((y * 2) & 0x7FF) << 3 | 2);
     return true;
   }

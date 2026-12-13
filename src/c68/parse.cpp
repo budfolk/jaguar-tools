@@ -141,6 +141,20 @@ class Parser {
     std::string f = t.file >= 0 && t.file < (int)F.size() ? F[t.file] : "?";
     throw ParseError(f + ":" + std::to_string(t.line) + ": " + m);
   }
+  // E155: jagc has no floating point arithmetic (no FPU, no soft-float library). Declaring and copying works
+  // (bit patterns); any arithmetic, conversion or condition with float/double/long double is an error instead of
+  // silent integer code (audit: float a + b produced add.l).
+  void no_float(TypeP t, const char* what) {
+    if (t && is_float(t))
+      fail(std::string("floating point is not supported (") + what + "): jagc has no float arithmetic for the 68000 "
+           "(no FPU, no soft-float library); use fixed point, for example 16.16 in an int, or compile this file with "
+           "an m68k-elf gcc: tools/cbuild.py ... --gcc GCC --with-gcc FILE.c (docs/program-build.md)");
+  }
+  Node* cond_of(Node* e) {
+    e = decay(e);
+    no_float(e->ty, "as a condition");
+    return e;
+  }
   void warn(const std::string& m) {
     const Token& t = tok();
     std::string f = t.file >= 0 && t.file < (int)F.size() ? F[t.file] : "?";
@@ -649,6 +663,7 @@ class Parser {
     if (!e->ty) return e;
     TypeP a = unqual(e->ty), b = unqual(t);
     if (a == b && e->ty->is_const == t->is_const) return e;
+    if (a != b && (is_float(a) || is_float(b))) no_float(is_float(a) ? a : b, "conversion");
     Node* n = nn(N_CAST);
     n->file = e->file; n->line = e->line;
     n->a = e;
@@ -691,6 +706,8 @@ class Parser {
     }
   }
   TypeP common(TypeP a, TypeP b) {
+    no_float(a, "arithmetic or comparison");
+    no_float(b, "arithmetic or comparison");
     if (unqual(a)->k == TY_LDOUBLE || unqual(b)->k == TY_LDOUBLE) return &g_ldouble;
     if (unqual(a)->k == TY_DOUBLE || unqual(b)->k == TY_DOUBLE) return &g_double;
     if (unqual(a)->k == TY_FLOAT || unqual(b)->k == TY_FLOAT) return &g_float;
@@ -766,6 +783,8 @@ class Parser {
         n->a = a; n->b = b; n->ty = &g_int;
         return n;
       case N_LOGAND: case N_LOGOR:
+        no_float(a->ty, "as a condition");
+        no_float(b->ty, "as a condition");
         n->a = a; n->b = b; n->ty = &g_int;
         return n;
       default:
@@ -976,7 +995,7 @@ class Parser {
     Token at = tok();
     ++p;
     Node* n = nn(N_COND, &at);
-    n->a = decay(c);
+    n->a = cond_of(c);
     Node* t = is(":") ? n->a : decay(expr());   // GNU a ?: b
     need(":");
     Node* f = decay(cond_expr());
@@ -1050,7 +1069,7 @@ class Parser {
       Node* n = nn(N_NEG, &at); n->a = e; n->ty = e->ty;
       return n;
     }
-    if (eat("!")) { Node* n = nn(N_NOT, &at); n->a = decay(cast_expr()); n->ty = &g_int; return n; }
+    if (eat("!")) { Node* n = nn(N_NOT, &at); n->a = cond_of(cast_expr()); n->ty = &g_int; return n; }
     if (eat("~")) {
       Node* e = decay(cast_expr());
       e = cast(e, promote(e->ty));
@@ -1083,6 +1102,7 @@ class Parser {
     if (eat("++") || eat("--")) {
       bool inc = at.s == "++";
       Node* e = unary_expr();
+      no_float(e->ty, "++ or --");
       Node* n = nn(inc ? N_PREINC : N_PREDEC, &at);
       n->a = e;
       n->ty = unqual(e->ty);
@@ -1190,6 +1210,7 @@ class Parser {
         continue;
       }
       if (eat("++") || eat("--")) {
+        no_float(e->ty, "++ or --");
         Node* n = nn(at.s == "++" ? N_POSTINC : N_POSTDEC, &at);
         n->a = e;
         n->ty = unqual(e->ty);
@@ -1791,7 +1812,7 @@ class Parser {
     if (eat("if")) {
       Node* n = nn(N_IF, &at);
       need("(");
-      n->a = decay(expr());
+      n->a = cond_of(expr());
       need(")");
       n->b = stmt();
       if (eat("else")) n->c = stmt();
@@ -1800,7 +1821,7 @@ class Parser {
     if (eat("while")) {
       Node* n = nn(N_WHILE, &at);
       need("(");
-      n->a = decay(expr());
+      n->a = cond_of(expr());
       need(")");
       n->b = stmt();
       return n;
@@ -1810,7 +1831,7 @@ class Parser {
       n->b = stmt();
       need("while");
       need("(");
-      n->a = decay(expr());
+      n->a = cond_of(expr());
       need(")");
       need(";");
       return n;
@@ -1821,7 +1842,7 @@ class Parser {
       scopes.emplace_back();
       if (is_typename()) n->d = declaration_stmt();
       else if (!eat(";")) { Node* e = nn(N_EXPR); e->a = expr(); n->d = e; need(";"); }
-      if (!is(";")) n->a = decay(expr());
+      if (!is(";")) n->a = cond_of(expr());
       need(";");
       if (!is(")")) n->c = expr();
       need(")");

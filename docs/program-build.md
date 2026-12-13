@@ -83,7 +83,34 @@ bar at line 168 after the last frame, main reports 7 buffer flips.
 
 `python tools/cbuild.py SOURCE.c [MORE.c | MORE.s ...] [-I DIR] [-D SYM] [--out DIR] [--run [FIELDS]]` translates
 each C source with jagc into 68000 assembler (`build/NAME.s`, with the C lines as comments), assembles it with jagasm
-and links a program that is loaded and started at $4000:
+and links a program that is loaded and started at $4000.
+
+**Limits (E155):** jagc is the C compiler of this package and the normal way to build C for the 68000. It has no
+floating point (the 68000 has no FPU): `float` and `double` may be declared and copied, but any arithmetic,
+comparison or conversion with them stops the build with an error. The usual answer on the Jaguar is fixed point (for
+example 16.16 in an `int`), which is also much faster on the 68000 than soft float.
+
+**When jagc is not enough: gcc as the alternative (E157).** Only if jagc cannot build a piece of your code, an
+m68k-elf gcc (not part of this package) can take over just those files. Examples where this happens:
+- C ported from a PC game that computes with `float` or `double` (a physics step, a 3D camera, a random number
+  generator with `double`), and rewriting it in fixed point is not worth it now: jagc stops with "floating point is
+  not supported".
+- Wide character literals such as `L'x'` (jagc: "wide character literal not supported").
+- A larger existing C library that uses a construct jagc rejects; jagc names the line, and only that file moves to
+  gcc.
+Everything else stays with jagc. cbuild.py compiles the files you name with gcc and links them with the jagc parts;
+both use the same calling convention and call each other:
+
+    python tools/cbuild.py main.c --gcc /opt/m68k/bin/m68k-elf-gcc --with-gcc physics.c --run
+
+cbuild runs `gcc -m68000 -O2 -fomit-frame-pointer -fno-common -c` per file, links the gcc objects with libgcc (soft
+float, found with `-print-libgcc-file-name`, or `--libgcc FILE`) by `ld -r`, and converts the result with
+`tools/elf2aout.py` into the BSD a.out objects jaglink reads (libgcc's `__` names become local, so they do not clash
+with rt/jagrt32.s). `$JAGGCC` can replace `--gcc`. A ready ELF object from `gcc -c` can also be given as `FILE.o`;
+cbuild converts it, but it then may not need libgcc. `python tools/gcccheck.py --gcc PATH` checks the whole path
+(bytes equal to GNU ld, float and double results in jagrun).
+
+The parts cbuild.py links in:
 
 | Part | What it does |
 |---|---|
