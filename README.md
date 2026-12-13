@@ -44,7 +44,8 @@ The walk-through is [docs/first-game.md](docs/first-game.md), the language is in
 
 Coding agents (Claude Code, Cursor, Copilot and others) can read everything about the Jaguar and these tools at
 <https://atari-jaguar.com/ai/>: start with `/llms.txt` or `/ai/start.md`. `jagrun PROGRAM --agent` gives the agent a JSON session with the
-emulator, `jagrun PROGRAM --advise` says what slows a program down.
+emulator, `jagrun PROGRAM --advise` says what slows a program down. The tools are updated often: an agent should run `jagrun --check-update` at the start of a session and tell the user
+when a newer version is available.
 
 ## Starting with your own boot ROM
 
