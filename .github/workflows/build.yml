@@ -12,7 +12,7 @@ jobs:
           - { os: macos-latest, cxx: clang++ }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
