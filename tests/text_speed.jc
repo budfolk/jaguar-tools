@@ -1,0 +1,22 @@
+// cycles of the built-in text, 320 x 240 x 16 bit, one call with blit_wait at the end; per character see
+// docs/language-details.md. Measured in jagcc's simulator and in jagrun.
+data fb: dram u32[38400];
+gpu fn s_text(k: u32) -> u32 {
+    if k == 0 {
+        text(fb, 320, 16, 8, 100, "A", $FFFF);
+    }
+    if k == 1 {
+        text(fb, 320, 16, 8, 100, "SCORE 0123456789 HI", $FFFF);
+    }
+    blit_wait();
+    return 0;
+}
+gpu fn s_num(v: u32) -> u32 {
+    num(fb, 320, 16, 8, 120, v, 5, $FFFF);
+    blit_wait();
+    return 0;
+}
+test s_text(0) passes 16;   // 1 character
+test s_text(1) passes 4;   // 19 characters
+test s_num(12345) passes 16;   // 5 digits
+test s_num(0) passes 16;   // 00000

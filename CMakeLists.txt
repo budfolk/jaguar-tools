@@ -34,11 +34,13 @@ add_library(jccore STATIC
   src/harness.cpp
   src/build.cpp src/advise.cpp)
 target_include_directories(jccore PUBLIC src)
-# jc libraries of the compiler (tri/quad) as text inside jagcc; regenerated when the file changes
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/jc/poly.jc)
-file(READ ${CMAKE_CURRENT_SOURCE_DIR}/lib/jc/poly.jc JC_POLY_TEXT)
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/jc_poly.inc.tmp "R\"JCPOLY(${JC_POLY_TEXT})JCPOLY\"\n")
-configure_file(${CMAKE_CURRENT_BINARY_DIR}/gen/jc_poly.inc.tmp ${CMAKE_CURRENT_BINARY_DIR}/gen/jc_poly.inc COPYONLY)
+# jc libraries of the compiler (tri/quad, text, EEPROM) as text inside jagcc; regenerated when one of them changes
+foreach(jclib poly text text_font eeprom)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/jc/${jclib}.jc)
+  file(READ ${CMAKE_CURRENT_SOURCE_DIR}/lib/jc/${jclib}.jc JC_LIB_TEXT)
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/jc_${jclib}.inc.tmp "R\"JCLIB(${JC_LIB_TEXT})JCLIB\"\n")
+  configure_file(${CMAKE_CURRENT_BINARY_DIR}/gen/jc_${jclib}.inc.tmp ${CMAKE_CURRENT_BINARY_DIR}/gen/jc_${jclib}.inc COPYONLY)
+endforeach()
 target_include_directories(jccore PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)
 if(MSVC)
   target_compile_options(jccore PRIVATE /W4 /utf-8)

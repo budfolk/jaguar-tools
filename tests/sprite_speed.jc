@@ -1,0 +1,14 @@
+// cycles of the sprite calls on Tom, one call per test, the list in DRAM
+import "../examples/sprite_kinds_data.jc";
+
+screen scr: 320 x 240 rgb16 sprites 4 scaled;
+
+gpu fn s16() -> u32 { sprite(0, img_b16, 16, 16, 100, 50); return 0; }
+gpu fn s8() -> u32 { sprite_clut(1, img_b8, 16, 16, 100, 50, 8, 0); return 0; }
+gpu fn sscl() -> u32 { sprite_scale(2, $40, $40); sprite(2, img_b16, 16, 16, 100, 50); return 0; }
+gpu fn sclip() -> u32 { sprite_scale(3, $30, $30); sprite(3, img_b16, 16, 16, 100, 0 - 7); return 0; }
+
+test s16() passes 8;
+test s8() passes 8;
+test sscl() passes 8;
+test sclip() passes 8;

@@ -1,0 +1,23 @@
+// Text example: the built-in font with text, num and hex. Tom writes all 96 characters once, then counts the
+// frames in decimal and hexadecimal.
+// Build: python tools/jcbuild.py examples/text.jc
+// Run:   jagrun examples/build/text.cof --frames 120 --shot text.png
+
+screen scr: 320 x 240 rgb16;
+
+gpu fn main() -> u32 {
+    blit_fill(scr, 38400, $10841084);
+    text(scr, 320, 16, 16, 16, "Built-in text for Tom: text, num, hex", $FFFF);
+    text(scr, 320, 16, 16, 40, " !\"#$%&'()*+,-./0123456789:;<=>?", $FFC0);
+    text(scr, 320, 16, 16, 52, "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_", $07FF);
+    text(scr, 320, 16, 16, 64, "`abcdefghijklmnopqrstuvwxyz{|}~", $F83F);
+    text(scr, 320, 16, 16, 88, "frames", $C630);
+    var k: u32 = 0;
+    frame {
+        blit_fill(scr + 81920, 1280, $10841084);   // rows 128 .. 135 (pointers count bytes: 128 x 640)
+        num(scr, 320, 16, 16, 128, k, 6, $07C0);
+        hex(scr, 320, 16, 80, 128, k, 4, $F800);
+        k += 1;
+    }
+    return 0;
+}

@@ -147,6 +147,7 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
          "\tadda.w\td1,a1\n"
          "\tmove.l\ta1,d1\n";
     for (int k = 0; k < (ns ? 4 : 6); ++k) h << "\tmove.l\t(a0)+,(a1)+\n";
+    if (ns && sc.scaled) h << "\tlea\t16(a1),a1\t; the sprites lie in 32-byte slots (scaled objects)\n";
     if (ns) {
         // Sprites from the templates (Tom writes them only on change), LINK of the list and VDB added. The
         // list must be rewritten every field because the OP writes HEIGHT and DATA back. 134 68000 cycles per sprite.
@@ -170,7 +171,9 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
              "\tmove.l\td3,(a1)+\n"
              "\tmove.l\t(a0)+,(a1)+\n"
              "\tmove.l\t(a0)+,(a1)+\n"
-             "\tdbra\td2,.sp\n"
+          << (sc.scaled ? "\tmove.l\t(a0)+,(a1)+\t; third phrase (HSCALE, VSCALE, REMAINDER)\n"
+                          "\tmove.l\t(a0)+,(a1)+\n\taddq.l\t#8,a0\n\taddq.l\t#8,a1\n" : "")
+          << "\tdbra\td2,.sp\n"
              "\tclr.l\t(a1)+\t; STOP\n"
              "\tmove.l\t#4,(a1)+\n";
     }
@@ -224,7 +227,7 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
         for (int k = 0; k < 2; ++k) {
             const uint32_t a = fb + (sc.dbl ? uint32_t(k) * sc.buf_longs() * 4 : 0);
             const uint32_t L = olist + S * uint32_t(l);
-            const uint64_t p0 = (uint64_t(a >> 3) << 43) | (uint64_t((L + 16) >> 3) << 24) | (uint64_t(sc.h) << 14);
+            const uint64_t p0 = (uint64_t(a >> 3) << 43) | (uint64_t((L + sc.slot()) >> 3) << 24) | (uint64_t(sc.h) << 14);
             const uint64_t p1 = (pw << 28) | (pw << 18) | (1ull << 15) | (4ull << 12);
             d << "\tdc.l\t" << hx(uint32_t(p0 >> 32)) << "," << hx(uint32_t(p0)) << "," << hx(uint32_t(p1 >> 32)) << ","
               << hx(uint32_t(p1)) << ",0,4\t; list " << l << ", buffer " << k << "\n";
@@ -234,7 +237,7 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
         d << "jc_ollnk:\n";
         for (int l = 0; l < 2; ++l)
             for (int k = 0; k < ns; ++k) {
-                const uint64_t lk = uint64_t((olist + S * uint32_t(l) + 16u * uint32_t(k + 2)) >> 3) << 24;
+                const uint64_t lk = uint64_t((olist + S * uint32_t(l) + sc.slot() * uint32_t(k + 2)) >> 3) << 24;
                 d << "\tdc.l\t" << hx(uint32_t(lk >> 32)) << "," << hx(uint32_t(lk)) << "\n";
             }
     }
@@ -250,25 +253,116 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
 
 }  // namespace
 
+// The 93C46 in the cartridge (64 words of 16 bits, Microwire) seen from the 68000. Wiring (TRM p. 96): a write to
+// GPIO_0 ($F14800) clocks one bit with DI = bit 0, a read there clocks without data; every access to GPIO_1
+// ($F15000) pulses CS (ends the command, starts programming after WRITE); DO is bit 0 of JOYSTICK ($F14000).
+// Commands from the 93Cx6 datasheet: start bit 1, two command bits, six address bits; READ: dummy 0, then 16 bits,
+// highest first; WRITE: 16 data bits, programming up to 10 ms; EWEN/EWDS.
+// Clock: at least about 80 68000 cycles between two clocks (6 us, below 170 kHz; the datasheet allows 1 MHz).
+// Written from the datasheet and the TRM.
+static std::string eeprom_68k() {
+    return "; EEPROM 93C46: jc_eep_load fills jc_eep, jc_eep_serve writes one changed word (call it at most\n"
+           "; once per 10 ms), jc_eep_flush writes all and waits. Callable from C (d0/d1 are lost).\n"
+           "jc_eep_out:\t; d1 bits of d0 to the EEPROM, highest first (a0 = GPIO_0)\n"
+           "\tsubq.w\t#1,d1\n"
+           ".o:\n\tbtst\td1,d0\n\tsne\td2\n\tandi.w\t#1,d2\n"
+           "\tmove.w\td2,(a0)\t; a clock with DI = bit 0\n"
+           "\tmoveq\t#3,d2\n.d:\n\tdbra\td2,.d\t; slower clock (datasheet: up to 1 MHz)\n"
+           "\tdbra\td1,.o\n\trts\n"
+           "jc_eep_cmd:\t; d0: 9 command bits (start, op, address) in a fresh selection\n"
+           "\ttst.w\t$F15000\t; CS pulse: ends the previous command\n"
+           "\tmoveq\t#9,d1\n\tbra\tjc_eep_out\n"
+           "jc_eep_rd:\t; d0 word number -> d0 its value\n"
+           "\tori.w\t#$180,d0\t; READ: 1 10 aaaaaa\n"
+           "\tbsr\tjc_eep_cmd\n"
+           "\tmoveq\t#0,d0\n\tmoveq\t#15,d1\n"
+           ".r:\n\ttst.w\t(a0)\t; a clock without data: the next bit appears on DO\n"
+           "\tmoveq\t#3,d2\n.rd:\n\tdbra\td2,.rd\n"
+           "\tmove.w\t$F14000,d2\t; DO in bit 0 of JOYSTICK\n"
+           "\tlsr.w\t#1,d2\n\taddx.w\td0,d0\n"
+           "\tdbra\td1,.r\n"
+           "\ttst.w\t$F15000\n\trts\n"
+           "jc_eep_load::\n_jc_eep_load::\n"
+           "\tmovem.l\td0-d4/a0-a2,-(sp)\n"
+           "\tlea\t$F14800,a0\n\tlea\tjc_eep,a1\n\tlea\tjc_eepc,a2\n\tmoveq\t#0,d4\n"
+           ".l:\n\tmove.l\td4,d0\n\tbsr\tjc_eep_rd\n\tmove.l\td0,(a1)+\n\tmove.w\td0,(a2)+\n"
+           "\taddq.w\t#1,d4\n\tcmpi.w\t#64,d4\n\tbne.s\t.l\n"
+           "\tclr.l\t(a1)+\t; no request\n\tclr.l\t(a1)\t; not writing\n\tclr.w\tjc_eepw\n"
+           "\tmovem.l\t(sp)+,d0-d4/a0-a2\n\trts\n"
+           "jc_eep_serve::\n_jc_eep_serve::\t; one step; d0 = 1 while a word is programming\n"
+           "\tmovem.l\td1-d4/a0-a2,-(sp)\n"
+           "\tlea\t$F14800,a0\n"
+           "\ttst.w\tjc_eepw\n\tbeq.s\t.s1\n"
+           "\tclr.w\tjc_eepw\n"
+           "\tmove.w\t#$100,d0\t; EWDS: 1 00 00xxxx, after the programming time\n"
+           "\tbsr\tjc_eep_cmd\n\ttst.w\t$F15000\n"
+           ".s1:\n\tlea\tjc_eep,a1\n"
+           "\ttst.l\t256(a1)\t; Tom's request\n\tbne.s\t.s2\n"
+           "\ttst.l\t260(a1)\t; or words still to write\n\tbeq.s\t.no\n"
+           ".s2:\n\tmove.l\t#1,260(a1)\t; busy first, then take the request: eeprom_busy() never sees 0 in between\n"
+           "\tclr.l\t256(a1)\n"
+           "\tlea\tjc_eepc,a2\n\tmoveq\t#0,d4\n"
+           ".s3:\n\tmove.l\t(a1)+,d3\n\tcmp.w\t(a2)+,d3\n\tbne.s\t.wr\t; never write an unchanged word\n"
+           "\taddq.w\t#1,d4\n\tcmpi.w\t#64,d4\n\tbne.s\t.s3\n"
+           "\tclr.l\tjc_eep+260\t; all words are in the chip\n"
+           ".no:\n\tmoveq\t#0,d0\n\tbra.s\t.e\n"
+           ".wr:\n\tmove.w\td3,-2(a2)\n"
+           "\tmove.w\t#$130,d0\t; EWEN: 1 00 11xxxx\n\tbsr\tjc_eep_cmd\n"
+           "\tmove.l\td4,d0\n\tori.w\t#$140,d0\t; WRITE: 1 01 aaaaaa, then 16 data bits\n"
+           "\tswap\td0\n\tmove.w\td3,d0\n"
+           "\ttst.w\t$F15000\n\tmoveq\t#25,d1\n\tbsr\tjc_eep_out\n"
+           "\ttst.w\t$F15000\t; CS low: the chip programs the word (up to 10 ms)\n"
+           "\tmove.w\t#1,jc_eepw\n\tmoveq\t#1,d0\n"
+           ".e:\n\tmovem.l\t(sp)+,d1-d4/a0-a2\n\trts\n"
+           "jc_eep_flush::\n_jc_eep_flush::\t; write all changed words, 11 ms per word\n"
+           "\tmove.l\td1,-(sp)\n"
+           ".f:\n\tbsr\tjc_eep_serve\n\ttst.w\tjc_eepw\n\tbeq.s\t.fe\n"
+           "\tmove.l\t#8200,d1\t; 11 ms: 8200 x 18 cycles at 13.3 MHz\n"
+           ".fw:\n\tsubq.l\t#1,d1\n\tbne.s\t.fw\n\tbra.s\t.f\n"
+           ".fe:\n\tmove.l\t(sp)+,d1\n\trts\n\n";
+}
+
 // Time of the object processor per line against its budget. Numbers measured on hardware:
 // about 9.5 cycles per unscaled object on the line, at most 5 per object the OP only
 // runs over, 3 cycles per phrase at 16 bit; the OP has about 1610 cycles of an NTSC line.
 namespace {
-void sprite_widths(const Expr* e, int& widest, bool& unknown) {
+// per call the cost on a line (unscaled); sprite_clut with 1..8 bits: 0.5 per pixel (measured); scaled sprites are
+// counted from the largest scale
+struct SprUse {
+    int widest = 0;        // widest sprite in source pixels
+    double cost = 0;       // most expensive unscaled sprite on a line
+    int scale = 0;         // largest constant scale from sprite_scale (3.5), 0: none
+    bool unknown = false, scale_unknown = false;
+};
+void sprite_widths(const Expr* e, SprUse& s) {
     if (!e) return;
-    if (e->k == Expr::Call && e->name == "sprite" && e->args.size() == 6) {
-        if (e->args[2]->k == Expr::Num) widest = std::max(widest, int(e->args[2]->num));
-        else unknown = true;
+    const bool spr = e->k == Expr::Call && e->name == "sprite" && e->args.size() == 6;
+    const bool clut = e->k == Expr::Call && e->name == "sprite_clut" && e->args.size() == 8;
+    if (spr || clut) {
+        if (e->args[2]->k == Expr::Num) {
+            const int w = int(e->args[2]->num);
+            s.widest = std::max(s.widest, w);
+            const bool deep = spr || e->args[6]->k != Expr::Num || e->args[6]->num >= 16;
+            s.cost = std::max(s.cost, deep ? 9.5 + 3.0 * ((w + 3) / 4) : 9.5 + 0.5 * w);
+        } else {
+            s.unknown = true;
+        }
     }
-    sprite_widths(e->a.get(), widest, unknown);
-    sprite_widths(e->b.get(), widest, unknown);
-    for (const auto& x : e->args) sprite_widths(x.get(), widest, unknown);
+    if (e->k == Expr::Call && e->name == "sprite_scale" && e->args.size() == 3) {
+        for (int k = 1; k < 3; ++k) {
+            if (e->args[size_t(k)]->k == Expr::Num) s.scale = std::max(s.scale, int(e->args[size_t(k)]->num) & 255);
+            else s.scale_unknown = true;
+        }
+    }
+    sprite_widths(e->a.get(), s);
+    sprite_widths(e->b.get(), s);
+    for (const auto& x : e->args) sprite_widths(x.get(), s);
 }
-void sprite_widths(const std::vector<StmtP>& ss, int& widest, bool& unknown) {
+void sprite_widths(const std::vector<StmtP>& ss, SprUse& u) {
     for (const StmtP& s : ss) {
-        for (const Expr* e : {s->e.get(), s->lhs.get(), s->from.get(), s->to.get()}) sprite_widths(e, widest, unknown);
-        sprite_widths(s->body, widest, unknown);
-        sprite_widths(s->els, widest, unknown);
+        for (const Expr* e : {s->e.get(), s->lhs.get(), s->from.get(), s->to.get()}) sprite_widths(e, u);
+        sprite_widths(s->body, u);
+        sprite_widths(s->els, u);
     }
 }
 }  // namespace
@@ -360,11 +454,24 @@ std::string op_budget(const Unit& u) {
                   sc.w, bg);
     m << t;
     if (sc.sprites) {
-        int w = 0;
-        bool unknown = false;
-        for (const Func& f : u.funcs) sprite_widths(f.body, w, unknown);
+        SprUse su;
+        for (const Func& f : u.funcs) sprite_widths(f.body, su);
+        int w = su.widest;
+        bool unknown = su.unknown;
         if (!w) w = 16, unknown = true;
-        const double on = kObj + kPhrase * ((w + 3) / 4), all = bg + sc.sprites * on, none = bg + sc.sprites * kWalk;
+        double on = std::max(su.cost, kObj + kPhrase * ((w + 3) / 4) * (su.cost > 0 ? 0 : 1));
+        if (sc.scaled) {
+            // scaled, measured on hardware: 77 sprites per line at 8 source pixels and scale 0.5 and 1, 58 at 2;
+            // 8 bits, 16 pixels: 58 at 1, 37 at 2. One line fits all within 6 %: 12 + 0.72 per pixel, counting the
+            // larger of source and shown pixels.
+            const int s = su.scale_unknown || !su.scale ? std::max(su.scale, 64) : su.scale;
+            on = std::max(on, 12.0 + 0.72 * std::max(double(w), w * s / 32.0));
+            std::snprintf(t, sizeof t, "Scaled sprites (`scaled`): 12 cycles each plus 0.72 per pixel (the larger of source "
+                          "and shown pixels), largest scale %.2f%s.\n", s / 32.0,
+                          su.scale_unknown || !su.scale ? " (not constant everywhere: assumed 2.0 or more)" : "");
+            m << t;
+        }
+        const double all = bg + sc.sprites * on, none = bg + sc.sprites * kWalk;
         std::snprintf(t, sizeof t,
                       "%d sprites: %.1f cycles each on a line it covers (widest sprite %d pixels%s), at most 5 on every other "
                       "line (the OP walks over every object of the list on every line).\n"
@@ -380,8 +487,8 @@ std::string op_budget(const Unit& u) {
         m << t;
         std::snprintf(t, sizeof t,
                       "68000 in the vertical blank: about %d cycles per field to copy the %d sprites into the list "
-                      "(134 each, counted from the instruction times, not measured).\n",
-                      134 * sc.sprites, sc.sprites);
+                      "(%d each, counted from the instruction times, not measured).\n",
+                      (sc.scaled ? 186 : 134) * sc.sprites, sc.sprites, sc.scaled ? 186 : 134);  // scaled: + 2 move.l, 2 addq
         m << t;
     }
     m << "The OP takes this time from the bus on every display line: Tom's DRAM accesses and the blitter wait meanwhile.\n";
@@ -746,7 +853,8 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
             s << "\tmove.l\t#" << gmain->name << ",-(sp)\n\tbsr\tjc_gpu_start\n\taddq.l\t#4,sp\n"
                  ".jc_gw:\n"
                  "\tstop\t#$2000\t; sleep until the next interrupt (VBL): a polling 68000 would slow down Tom's DRAM accesses\n"
-                 "\tmove.l\t$F02114,d0\n\tbtst\t#0,d0\n\tbne.s\t.jc_gw\n"
+              << (u.uses_eeprom ? "\tbsr\tjc_eep_serve\t; at most one EEPROM word per field (programming takes up to 10 ms)\n" : "")
+              << "\tmove.l\t$F02114,d0\n\tbtst\t#0,d0\n\tbne.s\t.jc_gw\n"
                  "\tmove.l\t$F03FF4,d0\n"
                  "\tmove.l\td0,jc_result+4\n";
         else if (gmain && !scr && std::getenv("JC_NO_SLEEP") == nullptr)
@@ -775,6 +883,7 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
             s << ".jc_dw:\n\tmove.l\t$F1A114,d0\n\tbtst\t#0,d0\n\tbeq.s\t.jc_dd\n\tstop\t#$2000\n\tbra.s\t.jc_dw\n"
                  ".jc_dd:\n\tbsr\tjc_dsp_wait\n\tmove.l\td0,jc_result+8\n";
         else if (dmain) s << "\tbsr\tjc_dsp_wait\n\tmove.l\td0,jc_result+8\n";
+        if (u.uses_eeprom) s << "\tbsr\tjc_eep_flush\t; words Tom changed into the EEPROM\n";
         s << "\taddq.l\t#1,jc_result+12\n"
              "\tmove.l\t#$4A434F4B,jc_result\t; 'JCOK'\n";
         if (u.frame_meter && scr) {
@@ -856,6 +965,8 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
         s << "\tmove.w\t#" << pre << "," << hx(base) << "\t; prescaler\n\tmove.w\t#" << div << "," << hx(base + 2)
           << "\t; divider: every " << f.period << " cycles\n";
     }
+    // the EEPROM into the DRAM copy jc_eep, before Tom runs and before interrupts come
+    if (u.uses_eeprom) s << "\tbsr\tjc_eep_load\t; EEPROM -> jc_eep\n";
     s << "\tlea\tjc_result,a1\n\tmoveq\t#4,d1\n\tbsr\tjc_clear\n" << va.enable;
     // Without its own start (--lib) with `sound` and the mixer as dsp_main (from the compiler, without end),
     // jc_init starts Jerry itself, as the start otherwise does; the C main program then hears Tom's play() at once.
@@ -863,8 +974,9 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
         s << "\tmove.l\t#" << dmain->name << ",-(sp)\t; Jerry mixes from now on (sound)\n\tbsr\tjc_dsp_start\n"
              "\taddq.l\t#4,sp\n";
     s << "\tmove.l\t(sp)+,d2\n"
-         "\trts\n\n"
-         "; a0 source, a1 destination, d1 longwords (> 0)\n"
+         "\trts\n\n";
+    if (u.uses_eeprom) s << eeprom_68k();
+    s << "; a0 source, a1 destination, d1 longwords (> 0)\n"
          "jc_copy:\n"
          "\tmove.l\t(a0)+,(a1)+\n"
          "\tsubq.l\t#1,d1\n"
@@ -972,7 +1084,8 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
             s << "\t.phrase\njc_oimg_" << v.func << ":\t; overlay " << v.id << ", loaded before every call\n\t."
               << T << "\n\t.org\tjc_ovl_area\n" << p.ovl_text(&u, v.id) << "\t.68000\n";
     }
-    s << "\n\t.bss\n" << va.bss << "\t.long\njc_stack:\n\t.ds.b\t4096\njc_stack_top:\n";
+    s << "\n\t.bss\n" << va.bss << (u.uses_eeprom ? "\t.long\njc_eepc:\n\t.ds.w\t64\t; the words in the chip\njc_eepw:\n\t.ds.w\t1\t; a word is programming\n" : "")
+      << "\t.long\njc_stack:\n\t.ds.b\t4096\njc_stack_top:\n";
     b.asm_text = s.str();
 
     // ---------------------------------------------------------------- C header and address list
@@ -980,6 +1093,10 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
     h << "/* Generated by jagcc from " << src_name << ". Calls from 68000 C (gcc, cdecl). */\n"
       << "#ifndef JAGCC_PROGRAM_H\n#define JAGCC_PROGRAM_H\n#include <stdint.h>\n\n"
       << "void jc_init(void);\n";
+    if (u.uses_eeprom)  // jc_init loads the EEPROM; a C main program writes back itself
+        h << "/* EEPROM: jc_init loads it; call jc_eep_serve() at most every 10 ms (once per field) while it\n"
+             "   returns 1, or jc_eep_flush() to write all changed words at once (11 ms each). */\n"
+             "void jc_eep_load(void);\nint jc_eep_serve(void);\nvoid jc_eep_flush(void);\n";
     m << "Addresses by jagcc from " << src_name << "\n\nResult block " << hx(b.result)
       << ": 'JCOK' ($4A434F4B), r0 of main (Tom), r0 of dsp_main (Jerry), runs\n"
       << "  jagrun PROGRAM.cof --frames 10 --peek " << std::hex << std::uppercase << b.result << std::dec << ",16\n\n";

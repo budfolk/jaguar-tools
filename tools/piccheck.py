@@ -17,10 +17,18 @@ from jagimg import read_png  # noqa: E402
 # (source, fields, at least this many pixels of this colour in the picture)
 PROGS = [("examples/starfall.jc", 120, None)]
 RUN = 6  # this many alternating pixels count as dotted
+ROWS = 4  # only this many such lines on top of each other make a fill (the font has at most 3)
 
 
 def dotted(rows):
-    """List (x, y, colour) of the dotted places."""
+    """List (x, y, colour) of the dotted fills: alternation in ROWS lines on top of each other at the same place."""
+    line = dotted_rows(rows)
+    at = {(x, y) for x, y, _ in line}
+    return [(x, y, c) for x, y, c in line if all((x, y + k) in at for k in range(1, ROWS))]
+
+
+def dotted_rows(rows):
+    """List (x, y, colour) of the dotted places per line."""
     hits = []
     for y, row in enumerate(rows):
         px = [p[:3] for p in row]

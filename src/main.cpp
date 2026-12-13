@@ -26,7 +26,7 @@ namespace {
 std::string closest_name(const std::string& bad, const std::string& text) {
     std::set<std::string> cand = {"mul16", "imul16", "mac", "fxmul", "fxdiv", "abs", "normi", "sat8", "sat16", "sat24",
                                   "sat16s", "sat32s", "mirror", "blit_fill", "blit_copy", "blit_wait", "blit_span",
-                                  "blit_gouraud", "blit_zspan", "blit_tex", "blit_sprite", "sprite", "sprite_off", "pad",
+                                  "blit_gouraud", "blit_zspan", "blit_tex", "blit_sprite", "sprite", "sprite_off", "sprite_clut", "sprite_scale", "palette", "pad", "tri", "quad", "text", "num", "hex", "eeprom_read", "eeprom_write", "eeprom_busy",
                                   "play", "play8", "play_loop", "play8_loop", "voice_off", "sizeof"};
     for (const auto& [n, v] : jc::pad_constants()) cand.insert(n);
     for (size_t i = 0; i < text.size();) {

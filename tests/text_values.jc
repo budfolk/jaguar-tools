@@ -1,0 +1,36 @@
+// built-in text: values from an independent model of the font and the clipping (generated, do not edit)
+data fb: dram u32[1024];
+gpu call fn sum() -> u32 {
+    var s: u32 = 0;
+    var i: u32 = 0;
+    while i < 1024 {
+        s = ((s << 1) | (s >> 31)) ^ (fb[i] + i);
+        i += 1;
+    }
+    return s;
+}
+gpu call fn prep() {
+    blit_fill(fb, 1024, 0);
+    blit_wait();
+}
+gpu fn t(k: u32) -> u32 {
+    prep();
+    if k == 0 {
+        text(fb, 64, 16, 1, 2, "Hi, Jag!", $F800);
+    }
+    if k == 1 {
+        text(fb, 64, 16, -3, 12, "{clip}", $07FF);
+    }
+    if k == 2 {
+        text(fb, 64, 16, 40, 20, "WXYZ@", $FFFF);
+    }
+    if k == 3 {
+        text(fb, 64, 16, 0, -3, "gjpqy|~", $F83F);
+    }
+    blit_wait();
+    return sum();
+}
+test t(0) == $9E5BF746 passes 1;   // Hi, Jag!
+test t(1) == $440E045F passes 1;   // {clip}
+test t(2) == $F04B3FF0 passes 1;   // WXYZ@
+test t(3) == $97FEC4D9 passes 1;   // gjpqy|~

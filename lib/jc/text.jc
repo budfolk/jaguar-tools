@@ -1,0 +1,189 @@
+// Built-in text for Tom: text, num, hex. jagcc adds this file (and text_font.jc, the font) by itself when a program
+// calls them and does not define them. Each glyph row is drawn as runs of set pixels with blit_span: any colour, any
+// depth blit_span takes, the background stays. Cell 6 x 8 pixels (5 x 7 glyph, descenders in row 7), the pen moves 6
+// pixels per character. Clipping: x to 0 .. width-1, rows above 0 are left out; the rows must end inside the image.
+//
+// One shared engine (text_num, text_next: real calls) turns characters into runs; every call of text,
+// num, hex inlines only a short loop that starts one blit per run.
+
+// engine state: [0] pen x, [1] y, [2] next character, [3] length (-1: zero-terminated string), [4] width,
+// [5] next run of the current glyph (halfword in text_font), [6] runs left in it, [7] 1 = done
+data text_s: local i32[8];
+// up to 8 runs for the blits: x, y, pixels (12 bytes each)
+data text_o: local i32[24];
+//@num
+// characters of num and hex, one per longword
+data text_d: local u32[10];
+//@end
+
+gpu fn text_begin(x: i32, y: i32, width: i32, n: i32) {
+    text_s[0] = x - 6;
+    text_s[1] = y;
+    text_s[2] = 0;
+    text_s[3] = n;
+    text_s[4] = width;
+    text_s[6] = 0;
+    text_s[7] = 0;
+}
+
+//@num
+// digits of v into text_d: `digits` of them (1 .. 10), decimal or hexadecimal, leading zeros; higher digits are cut
+gpu call fn text_num(v: u32, digits: u32, hexa: u32) -> u32 {
+    var n: u32 = digits;
+    if n > 10 {
+        n = 10;
+    }
+    var i: u32 = n;
+    var r: u32 = v;
+    while i > 0 {
+        i -= 1;
+        var d: u32 = 0;
+        if hexa != 0 {
+            d = r & 15;
+            r = r >> 4;
+        } else {
+            let q = r / 10;
+            d = r - ((q << 3) + (q << 1));
+            r = q;
+        }
+        if d > 9 {
+            d += 7;
+        }
+        text_d[i] = d + 48;
+    }
+    return n;
+}
+//@end
+
+// up to 8 runs into text_o, result their number; text_s[7] = 1 when the text is done. The walk stays in registers.
+gpu call fn text_next(s: *dram u32) -> u32 {
+    let st: *local i32 = text_s;
+    var o: *local i32 = text_o;
+    var k: u32 = 0;
+    var x0: i32 = st[0];
+    let y0 = st[1];
+    var i: i32 = st[2];
+    let wd = st[4];
+    var h: u32 = st[5];
+    var left: i32 = st[6];
+    var w: u32 = text_font[h >> 1];
+    while k < 8 {
+        if left == 0 {
+            // next character
+            var c: u32 = 0;
+            if st[3] < 0 {
+                let w = s[i >> 2];
+                c = (w >> (24 - ((i & 3) << 3))) & 255;
+                if c == 0 {
+                    st[7] = 1;
+                    break;
+                }
+            } else {
+                if i == st[3] {
+                    st[7] = 1;
+                    break;
+                }
+                //@num
+                c = text_d[i];
+                //@end
+            }
+            i += 1;
+            x0 += 6;
+            if c - 32 > 95 {
+                c = 127;
+            }
+            let e = text_font[c - 32];
+            h = e >> 8;
+            left = e & 255;
+            w = text_font[h >> 1];
+        } else {
+            // two runs per longword: the high half first, then the next longword
+            var r: u32 = w & $FFFF;
+            if (h & 1) == 0 {
+                r = w >> 16;
+            } else {
+                w = text_font[(h >> 1) + 1];
+            }
+            h += 1;
+            left -= 1;
+            let y = y0 + (r >> 8);
+            var xl: i32 = x0 + ((r >> 4) & 15);
+            var xr: i32 = xl + (r & 15);
+            if xl < 0 {
+                xl = 0;
+            }
+            if wd - xr < 0 {
+                xr = wd;
+            }
+            if xl - xr < 0 && y >= 0 {
+                o[0] = xl;
+                o[1] = y;
+                o[2] = xr - xl;
+                o += 12;
+                k += 1;
+            }
+        }
+    }
+    st[0] = x0;
+    st[2] = i;
+    st[5] = h;
+    st[6] = left;
+    return k;
+}
+
+// `s`: zero-terminated string in DRAM, as a string literal "..." gives it (four characters per longword, the first
+// in the high byte)
+gpu fn text(image: *dram u32, width: i32, depth: u32, x: i32, y: i32, s: *dram u32, colour: u32) {
+    text_begin(x, y, width, 0 - 1);
+    while 1 == 1 {
+        let k = text_next(s);
+        var o: *local i32 = text_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_span(image, width, depth, o[0], o[1], o[2], colour);
+            o += 12;
+            i += 1;
+        }
+        if text_s[7] != 0 {
+            break;
+        }
+    }
+}
+
+//@num
+// v as `digits` decimal digits with leading zeros (unsigned; higher digits are cut)
+gpu fn num(image: *dram u32, width: i32, depth: u32, x: i32, y: i32, v: u32, digits: u32, colour: u32) {
+    text_begin(x, y, width, text_num(v, digits, 0));
+    while 1 == 1 {
+        let k = text_next(text_font);
+        var o: *local i32 = text_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_span(image, width, depth, o[0], o[1], o[2], colour);
+            o += 12;
+            i += 1;
+        }
+        if text_s[7] != 0 {
+            break;
+        }
+    }
+}
+
+// v as `digits` hexadecimal digits (0-9, A-F) with leading zeros
+gpu fn hex(image: *dram u32, width: i32, depth: u32, x: i32, y: i32, v: u32, digits: u32, colour: u32) {
+    text_begin(x, y, width, text_num(v, digits, 1));
+    while 1 == 1 {
+        let k = text_next(text_font);
+        var o: *local i32 = text_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_span(image, width, depth, o[0], o[1], o[2], colour);
+            o += 12;
+            i += 1;
+        }
+        if text_s[7] != 0 {
+            break;
+        }
+    }
+}
+//@end

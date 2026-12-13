@@ -1,0 +1,19 @@
+// EEPROM with a screen: at frame 10 Tom writes words 0..7 = start + w and word 10 = start + 1 (start = word 10
+// of the last run); red once eeprom_busy() is 0. jagrun ... --frames 40 --eeprom F, twice: second run 0..7, then 1.
+screen scr: 320 x 240 rgb16;
+
+gpu fn main() -> u32 {
+    var k: u32 = 0;
+    let start = eeprom_read(10);
+    frame {
+        if k == 10 {
+            for w in 0..8 { eeprom_write(w, start + w); }
+            eeprom_write(10, start + 1);
+        }
+        if k > 10 {
+            if eeprom_busy() == 0 { blit_fill(scr, 38400, $F800F800); }
+        }
+        k += 1;
+    }
+    return 0;
+}

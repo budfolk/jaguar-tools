@@ -1,7 +1,7 @@
 // Starfall: a small 2D game written only in jc, no 68000 code of our own. Rocks fall from the sky, the
 // ship at the bottom moves with the pad and shoots with A. A rock that is hit breaks (one point), a rock that reaches
 // the ship costs a life; after three lives the game starts again. Tom runs the game in `frame`, the ship, shots and
-// rocks are Object Processor sprites, the score is drawn into the frame buffer with the blitter only when it
+// rocks are Object Processor sprites, the score is drawn into the frame buffer with num() only when it
 // changes, and Jerry mixes the sound effects (8-bit clips) on its own.
 // Build: python tools/jcbuild.py examples/starfall.jc
 // Play:  jagemu examples/build/starfall.cof (arrows, Z = A); test run without a window:
@@ -25,8 +25,8 @@ data shot: local Shot[3];
 data st: local u32[10];
 data img: dram u32[512];   // ship 16 x 16 (128 longwords), rock 16 x 16 (128), rock 2 (128), shot 4 x 8 (16)
 // half width of each row from the centre of a 16-pixel image (0 = empty row)
-data ship_w: local u32[16] = { 1, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7, 8, 8, 5, 3 };
-data rock_w: local u32[16] = { 0, 3, 5, 6, 7, 7, 8, 8, 8, 8, 7, 7, 6, 5, 3, 0 };
+data ship_w: dram u32[16] = { 1, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7, 8, 8, 5, 3 };
+data rock_w: dram u32[16] = { 0, 3, 5, 6, 7, 7, 8, 8, 8, 8, 7, 7, 6, 5, 3, 0 };
 
 const BG = $0000;          // black (rgb16: red 15..11, blue 10..6, green 5..0)
 const C_SHIP = $07FF;      // cyan
@@ -45,8 +45,8 @@ gpu call fn rnd() -> u32 {      // xorshift32
     return x;
 }
 
-// one 16 x 16 image from half widths: pixel x is set if 8 - w <= x < 8 + w
-gpu overlay fn shape(p: *dram u32, wt: *local u32, c: u32) {
+// one 16 x 16 image from half widths: pixel x is set if 8 - w <= x < 8 + w (inlined into setup)
+gpu fn shape(p: *dram u32, wt: *dram u32, c: u32) {
     for r in 0..16 {
         let w = wt[r];
         for j in 0..8 {
@@ -63,27 +63,10 @@ gpu call fn rect(x: u32, y: u32, w: u32, h: u32, c: u32) {
     for r in 0..h { blit_span(scr, 320, 16, x, y + r, w, c); }
 }
 
-// one digit as seven segments, 8 x 14 pixels; per segment x, y, width, height (bits 0..6: a b c d e f g)
-data seg: local u32[10] = { $3F, $06, $5B, $4F, $66, $6D, $7D, $07, $7F, $6F };
-data segr: local u32[28] = { 0, 0, 8, 2,  6, 0, 2, 7,  6, 7, 2, 7,  0, 12, 8, 2,  0, 7, 2, 7,  0, 0, 2, 7,  0, 6, 8, 2 };
-
-// score (five digits) and lives; an overlay: drawn only when they change, the code waits in DRAM
+// score (five digits, built-in font) and lives; an overlay: drawn only when they change, the code waits in DRAM
 gpu overlay fn show_score() {
     rect(8, 6, 120, 16, BG);
-    var v: u32 = st[1];
-    var x: u32 = 8 + 4 * 12;
-    for k in 0..5 {                      // right to left
-        let q = v / 10;
-        let s = seg[v - q * 10];
-        for g in 0..7 {
-            if ((s >> g) & 1) != 0 {
-                let o = g << 2;
-                rect(x + segr[o], 6 + segr[o + 1], segr[o + 2], segr[o + 3], C_SCORE);
-            }
-        }
-        v = q;
-        x -= 12;
-    }
+    num(scr, 320, 16, 8, 8, st[1], 5, C_SCORE);
     for k in 0..3 {                      // lives as red boxes
         var c: u32 = BG;
         if k < st[2] { c = C_LIFE; }
@@ -202,23 +185,33 @@ gpu overlay fn draw() {
     }
 }
 
-gpu fn main() -> u32 {
+// images and stars, once at the start; an overlay so that its code does not take Tom's RAM during the game
+gpu overlay fn setup() {
     blit_fill(scr, 38400, 0);
     blit_wait();
     var p: *dram u32 = img;
-    shape(p, ship_w, C_SHIP);
-    p += 512;
-    shape(p, rock_w, C_ROCK);
-    p += 512;
-    shape(p, rock_w, C_ROCK2);
-    p += 512;
+    for s in 0..3 {                      // ship, rock, rock 2
+        var wt: *dram u32 = rock_w;
+        var c: u32 = C_ROCK;
+        if s == 0 {
+            wt = ship_w;
+            c = C_SHIP;
+        }
+        if s == 2 { c = C_ROCK2; }
+        shape(p, wt, c);
+        p += 512;
+    }
     for k in 0..16 { p[k] = (C_SHOT << 16) | C_SHOT; }
     st[3] = $1234567;                    // seed of rnd()
     for k in 0..40 {                     // a few stars, drawn once
         let s = rnd();
         rect((s >> 8) & 255, 30 + ((s >> 20) & 127), 1, 1, $C630);            // grey
     }
-    new_game();
+}
+
+gpu fn main() -> u32 {
+    setup();
+    st[6] = 1;                           // the first pass starts the game (one call site of new_game)
     frame {
         let t = pad(0);
         let fresh = t & (t ^ st[5]);     // pressed in this field

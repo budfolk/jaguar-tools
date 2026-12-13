@@ -78,6 +78,9 @@ data scroll: extern dram u16;              // a symbol from an assembler program
 
 Local data lives in the RAM of the processor whose functions use it. Data without initial values starts at 0.
 
+A string literal `"Score"` is data in main memory: four characters per longword (the first in the high byte), a 0
+at the end, its value a `*dram u32` pointer. ASCII 32 to 126; `\"` and `\\` write a quote and a backslash.
+
 ## Structs
 
 ```
@@ -106,6 +109,7 @@ Everything in the imported file becomes part of the program. Each file is taken 
 screen scr: 320 x 240 rgb16;               // one buffer
 screen scr: 320 x 240 rgb16 double;        // two buffers: draw one while the other is shown
 screen scr: 320 x 240 rgb16 sprites 8;     // with 1 to 62 sprites on top
+screen scr: 320 x 240 rgb16 sprites 8 scaled;   // 1 to 30 sprites that can also be scaled
 ```
 
 - `scr` is the frame buffer in main memory (16 bits per pixel; `rgb16`: red bits 15..11, blue 10..6, green 5..0;
@@ -116,6 +120,17 @@ screen scr: 320 x 240 rgb16 sprites 8;     // with 1 to 62 sprites on top
   pass per two pictures. `break` leaves it. The build prints how much of the picture time a pass takes.
 - `sprite(i, image, w, h, x, y)` shows sprite i (16-bit pixels, `w` a multiple of 4, pixel 0 transparent, a higher
   i in front; x, y may be off the screen). `sprite_off(i)` hides it. A sprite stays until the next call.
+- `sprite_clut(i, image, w, h, x, y, depth, base)`: the same with 1, 2, 4 or 8 bits per pixel through the colour
+  table: pixel value v shows `palette` entry base + v (8 bits: entry v; base a multiple of 2, 4, 16 for 1, 2, 4 bits).
+  A line of the image is a multiple of 64 bits (64 pixels at 1 bit, 32 at 2, 16 at 4, 8 at 8); pixel 0 is
+  transparent. 8-bit sprites cost the Object Processor a third less than 16-bit ones.
+- `palette(colours, first, n)` writes n colour table entries from a `dram u32` table (one 16-bit colour per
+  longword) from entry `first` on (first and n even); best before `frame` or at its start.
+- `sprite_scale(i, sx, sy)` (screen with `scaled`): sprite i from its next `sprite` / `sprite_clut` call on drawn
+  sx/32 times as wide and sy/32 times as tall (`$20` = 1.0, `$10` = half, `$40` double, up to 7.9); 0, 0 turns it
+  off. A scaled sprite needs at least 2 lines; its last line shows once even when enlarged (the Object Processor
+  ends an object there): leave it empty.
+- Cost on Tom: about 200 cycles per `sprite` call (jagrun), 250 scaled. Example: `examples/sprite_kinds.jc`.
 - `pad(0)`, `pad(1)`: the buttons held on joypad 1 and 2 as bits: `PAD_UP`, `PAD_DOWN`, `PAD_LEFT`, `PAD_RIGHT`,
   `PAD_A`, `PAD_B`, `PAD_C`, `PAD_OPTION`, `PAD_PAUSE`, `PAD_0` to `PAD_9`, `PAD_STAR`, `PAD_HASH`.
 
@@ -155,6 +170,39 @@ quad_tex(image, width, height, depth, v, tex, twidth);
   Gouraud 1800 pixels 33200; texture 1800 pixels 43373, quad 64 x 64 64668. Tom's RAM: 1.5 to 2.2 KB for the shared
   code and its data (names starting with poly_ are taken), each call site 300 to 450 bytes more. Example:
   `examples/cube.jc` (a rotating textured cube).
+
+## Text (Tom): `text`, `num`, `hex`
+
+```
+text(image, width, depth, x, y, "Score", colour);     // a string (literal or *dram u32 pointer)
+num(image, width, depth, x, y, value, digits, colour);  // decimal, leading zeros: num(..., 42, 5, ...) = 00042
+hex(image, width, depth, x, y, value, digits, colour);  // hexadecimal, 0-9 A-F
+```
+
+- Built-in font, 6 x 8 pixels per character (ASCII 32 to 127; descenders in the 8th row), drawn with the blitter in
+  any colour; the background stays. One character moves 6 pixels to the right.
+- Clipped at the left and right edge; rows above the image are left out, the rows must end inside the image.
+- `num` and `hex` show the lowest `digits` digits (1 to 10) of an unsigned value.
+- `width` and `depth` are numbers in the source (like `blit_span`).
+- Cost (jagrun, 320 x 240, 16 bits): about 1700 cycles per character (19 characters 32508, a 5-digit number 8193 to
+  13095). Tom's RAM: about 0.7 KB for the shared code and its data (names starting with text_ are taken), each call
+  site about 300 bytes more: for many texts put one call into a `gpu call fn` of your own. Example:
+  `examples/text.jc`; `examples/starfall.jc` shows its score with `num`.
+
+## Saving (Tom): `eeprom_read`, `eeprom_write`, `eeprom_busy`
+
+```
+var best: u32 = eeprom_read(0);          // word 0..63 of the cartridge EEPROM (16 bits), erased: $FFFF
+eeprom_write(0, best);                    // keep 16 bits; reaches the chip shortly after
+if eeprom_busy() == 0 { ... }             // 0 when every written word is in the chip
+```
+
+- The cartridge EEPROM (93C46, 64 words of 16 bits). Tom works on a copy in main memory: `eeprom_read` and
+  `eeprom_write` cost a DRAM access each. The 68000 reads the chip at the start (about 15 ms) and writes changed
+  words back, one per field while a `screen` runs; without a screen after `main` has returned. A word that did not
+  change is never written (the chip lasts about a million writes per word).
+- A check word against a damaged or fresh EEPROM is up to you: `examples/eeprom.jc` stores a counter and its
+  complement. jagemu and `jagrun --eeprom FILE` keep the EEPROM in a file across starts.
 
 ## Sound
 

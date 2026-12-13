@@ -1879,6 +1879,113 @@ void poly_values() {
     }
 }
 
+// built-in text: 9 image checksums from an independent model, string literals in the lexer
+void text_values() {
+    for (const auto& [file, want] :
+         {std::pair<const char*, int>{"text_values.jc", 4}, {"text_values2.jc", 5},
+          {"eeprom_values.jc", 4}}) {  // EEPROM copy in DRAM
+        std::ifstream in(std::string(JC_TESTS) + "/" + file);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        try {
+            Unit u = parse(file, ss.str());
+            const std::vector<Compiled> fs = compile_auto(u, {});
+            Harness h = make_harness(u, fs, Cpu::Gpu);
+            int n = 0;
+            for (const Pred& pr : h.preds) {
+                if (!pr.has_expect) continue;
+                ++n;
+                CHECK(pr.r0_first == pr.expect, "%s %s: %08X instead of %08X", file, pr.text.c_str(), pr.r0_first,
+                      pr.expect);
+                for (const auto& hw : pr.first.hw) CHECK(false, "%s %s: hardware error %s", file, pr.text.c_str(), hw.c_str());
+            }
+            CHECK(n == want, "%s: %d tests instead of %d", file, n, want);
+        } catch (const CompileError& e) {
+            CHECK(false, "%s: %s", file, e.what());
+        }
+    }
+    // string literal: four characters per longword, the first in the high byte, 0 at the end; \" and \\ as escapes
+    const char* src = "gpu fn f(i: u32) -> u32 {\n    let p: *dram u32 = \"AB\\\"C\\\\D\";\n    return p[i];\n}\n"
+                      "test f(0) == $41422243;\ntest f(1) == $5C440000;\n";
+    try {
+        Unit u = parse("str.jc", src);
+        const std::vector<Compiled> fs = compile_auto(u, {});
+        Harness h = make_harness(u, fs, Cpu::Gpu);
+        int n = 0;
+        for (const Pred& pr : h.preds) {
+            if (!pr.has_expect) continue;
+            ++n;
+            CHECK(pr.r0_first == pr.expect, "string %s: %08X instead of %08X", pr.text.c_str(), pr.r0_first, pr.expect);
+        }
+        CHECK(n == 2, "string: %d tests", n);
+    } catch (const CompileError& e) {
+        CHECK(false, "string: %s", e.what());
+    }
+    for (const char* bad : {"gpu fn f() -> u32 {\n    let p: *dram u32 = \"ab\n\";\n    return 0;\n}\n",
+                            "gpu fn f() -> u32 {\n    let p: *dram u32 = \"a\\nb\";\n    return 0;\n}\n"}) {
+        try {
+            Unit u = parse("bad.jc", bad);
+            CHECK(false, "string error not reported: %s", bad);
+        } catch (const CompileError&) {
+        }
+    }
+    // "text(" in a string or a comment pulls nothing in
+    try {
+        Unit u = parse("q.jc", "// text(\ngpu fn f() -> u32 {\n    let p: *dram u32 = \"num(1)\";\n    return p[0];\n}\n");
+        bool lib = false;
+        for (const Func& g : u.funcs) lib |= g.name.rfind("text_", 0) == 0;
+        CHECK(!lib, "text: library pulled in by a string or comment");
+    } catch (const CompileError& e) {
+        CHECK(false, "text: %s", e.what());
+    }
+}
+
+// sprites with CLUT and scale compile; sprite_scale without `scaled` is an error
+void sprite_kinds() {
+    const char* ok = "data img: dram u32[64];\ndata pal: dram u32[16];\n"
+                     "screen scr: 320 x 240 rgb16 sprites 4 scaled;\n"
+                     "gpu fn f(k: u32) -> u32 {\n    palette(pal, 0, 16);\n    sprite_scale(1, $40, $20);\n"
+                     "    sprite_clut(1, img, 16, 16, 10, 0 - 3, 4, 16);\n    sprite(2, img, 16, 16, 5, 5);\n"
+                     "    sprite_off(3);\n    return k;\n}\ntest f(3) == 3;\n";
+    try {
+        Unit u = parse("spr.jc", ok);
+        CHECK(u.screens.size() == 1 && u.screens[0].scaled && u.screens[0].list_bytes() == 32 * 6, "scaled: list layout");
+        bool put = false;
+        for (const Func& g : u.funcs) put |= g.name == "sprite_put" && g.call;
+        CHECK(put, "scaled: sprite_put not a real call");
+        const std::vector<Compiled> fs = compile_auto(u, {});
+        Harness h = make_harness(u, fs, Cpu::Gpu);
+        int n = 0;
+        for (const Pred& pr : h.preds) {
+            if (!pr.has_expect) continue;
+            ++n;
+            CHECK(pr.r0_first == 3, "sprites: %08X", pr.r0_first);
+            for (const auto& hw : pr.first.hw) CHECK(false, "sprites: hardware error %s", hw.c_str());
+        }
+        CHECK(n == 1, "sprites: %d tests", n);
+    } catch (const CompileError& e) {
+        CHECK(false, "sprites: %s", e.what());
+    }
+    try {
+        Unit u = parse("spr2.jc", "data img: dram u32[64];\nscreen scr: 320 x 240 rgb16 sprites 4;\n"
+                                  "gpu fn f() -> u32 {\n    sprite_scale(1, $40, $40);\n    return 0;\n}\n");
+        CHECK(false, "sprite_scale without scaled not reported");
+    } catch (const CompileError&) {
+    }
+    try {
+        Unit u = parse("spr3.jc", "screen scr: 320 x 240 rgb16 sprites 31 scaled;\ngpu fn f() -> u32 { return 0; }\n");
+        CHECK(false, "31 scaled sprites not reported");
+    } catch (const CompileError&) {
+    }
+    try {  // without CLUT and scale: no sprite_put (measured programs stay the same)
+        Unit u = parse("spr4.jc", "data img: dram u32[64];\nscreen scr: 320 x 240 rgb16 sprites 4;\n"
+                                  "gpu fn f() -> u32 {\n    sprite(1, img, 16, 16, 0, 0);\n    return 0;\n}\n");
+        for (const Func& g : u.funcs) CHECK(g.name != "sprite_put", "sprite_put without sprite_clut");
+    } catch (const CompileError& e) {
+        CHECK(false, "sprites 4: %s", e.what());
+    }
+}
+
 // Jerry: report 300 external loads in a row without a reader; with a cmpq on the destination not
 void jerry_load_chain() {
     for (int reader = 0; reader < 2; ++reader) {
@@ -2113,7 +2220,8 @@ gpu fn main() -> u32 { sprite(0, img, 16, 16, 10, 10); return 0; }
             CHECK(hs.preds[1].r0_first == c.want, "sprite %s: $%X, expected $%X", c.call, hs.preds[1].r0_first, c.want);
         }
         const Unit u = parse("s.jc", src);
-        CHECK(u.lib.size() == 2 && u.funcs.size() == 4, "sprite: %zu library functions", u.lib.size());
+        // sprite, sprite_off, sprite_clut and palette (inlined, compiled only when called)
+        CHECK(u.lib.size() == 4 && u.funcs.size() == 4, "sprite: %zu library functions", u.lib.size());
         std::vector<Compiled> fs;
         for (const Func& f : u.funcs) fs.push_back(compile_func(u, f, {}));
         const Build b = make_build(u, fs, {}, "s.jc");
@@ -2764,6 +2872,8 @@ int main() {
     overlay_values();
     blit_g7_values();
     poly_values();
+    text_values();
+    sprite_kinds();
     jerry_load_chain();
     bank_calls();
     struct_values();

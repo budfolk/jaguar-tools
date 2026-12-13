@@ -494,6 +494,93 @@ Checked against an independent model of the same rules in Python: tests/poly_{fl
 clipped on all sides, flat top, thin, smaller than a pixel); all 33 image checksums are right in jagcc's simulator and
 in jagrun.
 
+## Text: `text`, `num`, `hex` and string literals
+
+String literals: the lexer turns every `"..."` in the program into a name jc_str_N and appends
+`data jc_str_N: dram u32[...]` with the characters (four per longword, the first in the high byte, 0 at the end).
+The value is a `*dram u32`; Tom reads it like any DRAM table. Escapes: `\"` and `\\` only; a string ends on its line.
+
+jagcc adds `lib/jc/text.jc` and the font `lib/jc/text_font.jc` when a program calls `text`, `num` or `hex` without
+defining them (calls inside strings and comments do not count); num and hex bring their digit code only when used.
+The font (`tools/gen_font.py`, drawn for jagcc) is stored as runs: per glyph an index longword (first run, count)
+and per run one halfword (row << 8 | x << 4 | length), 492 longwords in DRAM, on average 8.2 runs per glyph.
+text_next walks characters and runs in registers and writes up to 8 runs (x, y, pixels) into text_o; the call site
+starts one `blit_span` per run. Why runs and not BCOMPEN with a 1-bit font: the blitter's bit expansion and
+blits of several lines are not measured on a console yet (the simulator refuses them), and Tom has no narrow stores
+through pointers. The run blits are the measured fill path.
+
+Cost per call (one call with blit_wait, 320 x 240 x 16 bits, tests/text_speed.jc):
+
+| Text | Simulator | jagrun |
+|---|---:|---:|
+| "A" (12 runs) | 2683 | 2653 |
+| "SCORE 0123456789 HI" (19 characters, 155 runs) | 32744 | 32508 |
+| num 12345, 5 digits | 8253 | 8193 |
+| num 0, 5 digits ("00000", 65 runs) | 13206 | 13095 |
+
+Per run about 94 cycles at the call site (blit setup and wait) and about 80 in text_next; per character about 70
+more. A blit of a whole glyph (8 lines) would cost one setup per character; it waits for a measurement on a console.
+Code in Tom's RAM: text_next 430 bytes, text_num 116 (num/hex only), data 168 bytes; per call site about 300.
+Checked against an independent model in Python (clipping left and right and at the top, descenders,
+leading zeros, cut digits, all 10 digits, hexadecimal): 9 image checksums right in the simulator and in jagrun.
+`examples/starfall.jc` draws its score with `num` (first pass with the score 20024 cycles, before 21153 with
+seven-segment rectangles); its image setup moved into the overlay `setup` so that the text engine fits.
+
+## EEPROM: `eeprom_read`, `eeprom_write`, `eeprom_busy`
+
+The cartridge EEPROM hangs on Jerry's joystick port and GPIO lines (TRM p. 96): a write to GPIO_0 ($F14800) clocks
+one bit with DI = bit 0, a read there clocks without data, every access to GPIO_1 ($F15000) pulses CS (ends a
+command, starts programming after WRITE), DO is bit 0 of JOYSTICK ($F14000). Commands from the 93Cx6 datasheet:
+start bit, two command bits, six address bits; READ returns a dummy 0 and 16 bits, WRITE takes 16 bits and programs
+itself for up to 10 ms; EWEN before and EWDS after each write.
+
+The 68000 drives it, not Tom: the joystick port belongs to the 68000 (it reads the pads there in the vertical
+blank), and Tom would wait for every access to Jerry's slow bus. jagcc adds `lib/jc/eeprom.jc` when a program calls
+the names; Tom's side is a 66-longword array `jc_eep` in DRAM ([0..63] the words, [64] Tom's request, [65] the
+68000 is still writing). The 68000 side (in the generated start code, also callable from C):
+`jc_eep_load` (in jc_init, before Tom starts and before interrupts), `jc_eep_serve` (one step: EWDS after the last
+write, then the first word that differs from its own copy of the chip: EWEN, WRITE, CS), `jc_eep_flush` (all, 11 ms
+per word). With a screen the 68000 calls `jc_eep_serve` once per wake-up in the vertical blank: a field (16.7 ms)
+is longer than the programming time, so it never polls the chip. Clock: about 9.5 microseconds per bit in jagrun
+(the datasheet allows 1 microsecond).
+
+Checked in jagrun with `--eeprom FILE` over restarts (`examples/eeprom.jc`: counts 1, 2, 3, 4; word 2 with the same
+value written once: 68 commands for 64 reads and two writes); with a screen 8 words in 8 fields, `eeprom_busy` 0 from
+the 10th field on; load at the start 404814 system cycles (15 ms). On a console still open: the Skunkboard has a
+serial EEPROM that `jcp -k 1` selects, `jcp -g` reads and `jcp -p` writes.
+
+## Sprites in colour table depths and scaled
+
+`sprite_clut` writes a BITMAP object with DEPTH 0 to 3 (1 to 8 bits) and INDEX = base / 2 (TRM: for 1 to 4 bits
+the top bits of the colour index come from INDEX, the low bits from the pixel). `screen ... sprites N scaled` gives
+every sprite a 32-byte slot (a SCBITMAP object has three phrases and needs 32-byte alignment); the VBL copies the
+third phrase too (186 instead of 134 68000 cycles per sprite), so at most 30 sprites fit into the 2 KB block of
+both lists. A scaled sprite is a SCBITMAP with HSCALE = sx, VSCALE = sy, REMAINDER = max(sy, 1.0) and HEIGHT = h - 1.
+The Object Processor steps REMAINDER down by 1.0 per display line and, while it is negative, adds VSCALE and moves
+on one source line; the line in which HEIGHT reaches 0 is still drawn (measured on a console). With these start values
+source line 0 shows in the first line. Cut at the top by D lines, jagcc sets the state after D lines in closed form
+(k source lines on with k x VSCALE >= 32 D - REMAINDER, one division), so the visible part matches the uncut sprite.
+`sprite_put` (shared by `sprite_clut` and, on a scaled screen, by `sprite`) is a real call; programs without
+`sprite_clut` and `scaled` keep the inline `sprite` unchanged.
+
+Checked: `tools/gen_sprites.py` has its own model of the Object Processor (TRM fields and the measured rule above) and compares
+the jagrun picture of `examples/sprite_kinds.jc` (12 sprites: 16, 8, 4, 2, 1 bit, scaled 2.0, 0.5, 1.5 x 0.75,
+1.25 x 2.75, cut at the top, left and right) pixel by pixel: 76480 of 76480 equal (the jagrun picture shows the
+first display line in its line 1, frame buffer and sprites alike). Cost on Tom (tests/sprite_speed.jc):
+
+| Call | Simulator | jagrun |
+|---|---:|---:|
+| `sprite` (scaled screen, not scaled) | 208.4 | 198.4 |
+| `sprite_clut`, 8 bits | 208.4 | 198.4 |
+| `sprite_scale` + `sprite`, 2.0 | 263.6 | 249.1 |
+| the same at 1.5, cut at the top | 336.6 | 314.4 |
+
+The simulator lies 5 to 7 % above jagrun here (eight stores into the list in DRAM, as with tri/quad).
+The Object Processor report (`--advise`) counts scaled sprites as 12 cycles plus 0.72 per pixel (the larger of
+source and shown pixels): the measured 77 / 77 / 58 sprites per line at 8 source pixels and scale 0.5 / 1 / 2 and
+58 / 37 at 16 pixels, 8 bits, scale 1 / 2 (measured on a console) lie within 6 % of it; 1 to 8-bit sprites 9.5 plus 0.5 per
+pixel. Not done yet: sorting by y (the list order is the sprite number: a higher i is in front).
+
 ## A 3D example: `examples/cube.jc`
 
 A cube of six textured quads turns in a double-buffered 320 x 240 screen: Tom rotates the eight corners with a sine
@@ -507,12 +594,15 @@ Tom's 4 KB (4008 of 4048 bytes used). Per field: 233 000 to 295 000 cycles in ja
 
 ## A whole game: `examples/starfall.jc`
 
-A small shooter written only in jc: rocks fall, the ship shoots with A, three lives, score in seven-segment digits.
+A small shooter written only in jc: rocks fall, the ship shoots with A, three lives, score with `num`.
 It shows how the parts fit in Tom's 4 KB: `frame` with the ship and input in `main`, the world update (`world`), the
-sprite output (`draw`), the score drawing and the image setup as `gpu overlay fn`, which the blitter loads from DRAM
-when they are called. Ship, shots and rocks are 20 Object Processor sprites; the score is drawn with the blitter only
+sprite output (`draw`), the score drawing (`show_score`) and the image setup (`setup`) as `gpu overlay fn`, which
+the blitter loads from DRAM when they are called. Ship, shots and rocks are 20 Object Processor sprites; the score
+is drawn with the blitter only
 when it changes; Jerry mixes three 8-bit effects (`tools/gen_starfall.py` writes `examples/starfall_data.jc`).
-Budget per field: 4067 cycles predicted (0.9 %), jagrun 4214 to 4340; the first pass with the score drawing 21049.
+Budget per field: 4101 cycles predicted (0.9 %), the first pass with the score drawing 20024. jagrun (framecheck)
+shows 4860 to 5049 per field, 16 % more than predicted; older versions of starfall show the same, so the gap lies in
+the frame model (sprites, 68000 in the vertical blank), not in the text: still to be found.
 
     python tools/jcbuild.py examples/starfall.jc
     jagrun examples/build/starfall.cof --frames 900 --pad 30:a+left,34:left,38:a,42:none --shot-every 300 sf

@@ -1,0 +1,34 @@
+// Sprites: 16 bits, 8, 4, 2 and 1 bit through the colour table (CLUT), scaled and cut at the edges.
+// tools/gen_sprites.py writes the images (examples/sprite_kinds_data.jc) and checks the picture against its own model:
+//   python tools/jcbuild.py examples/sprite_kinds.jc
+//   jagrun examples/build/sprite_kinds.cof --frames 10 --shot sprites.png
+//   python tools/gen_sprites.py --check sprites.png
+
+import "sprite_kinds_data.jc";
+
+screen scr: 320 x 240 rgb16 sprites 12 scaled;
+
+gpu fn main() -> u32 {
+    blit_fill(scr, 38400, $10841084);
+    palette(pal, 0, 64);
+    sprite(0, img_b16, 16, 16, 10, 10);
+    sprite_clut(1, img_b8, 16, 16, 40, 10, 8, 0);
+    sprite_clut(2, img_b4, 16, 16, 70, 10, 4, 16);
+    sprite_clut(3, img_r2, 32, 16, 100, 10, 2, 32);
+    sprite_clut(4, img_p1, 64, 8, 150, 10, 1, 48);
+    sprite_scale(5, $40, $40);
+    sprite_clut(5, img_b8, 16, 16, 10, 60, 8, 0);
+    sprite_scale(6, $10, $10);
+    sprite(6, img_b16, 16, 16, 60, 60);
+    sprite_scale(7, $30, $18);
+    sprite_clut(7, img_b8, 16, 16, 90, 60, 8, 0);
+    sprite_scale(8, $40, $40);
+    sprite(8, img_b16, 16, 16, 150, 0 - 10);
+    sprite_clut(9, img_b8, 16, 16, 0 - 5, 120, 8, 0);
+    sprite_scale(10, $20, $20);
+    sprite(10, img_b16, 16, 16, 310, 120);
+    sprite_scale(11, $28, $58);
+    sprite_clut(11, img_b4, 16, 16, 200, 100, 4, 16);
+    frame { }
+    return 0;
+}

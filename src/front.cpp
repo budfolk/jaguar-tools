@@ -4,6 +4,7 @@
 #include <map>
 #include "front.h"
 #include <cctype>
+#include <set>
 #include <sstream>
 
 namespace jc {
@@ -49,7 +50,8 @@ struct Tok {
     int line = 0;
 };
 
-std::vector<Tok> lex(const std::string& src) {
+// string literals "..." become names jc_str_N; the text goes to *strs (allowed only in the program text)
+std::vector<Tok> lex(const std::string& src, std::vector<std::string>* strs = nullptr) {
     std::vector<Tok> out;
     int line = 1;
     size_t i = 0;
@@ -74,7 +76,28 @@ std::vector<Tok> lex(const std::string& src) {
         }
         Tok t;
         t.line = line;
-        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+        if (c == '"') {
+            if (!strs) err("string literal not allowed here");
+            std::string s;
+            size_t j = i + 1;
+            for (;; ++j) {
+                if (j >= src.size() || src[j] == '\n') err("string literal without closing '\"'");
+                char ch = src[j];
+                if (ch == '"') break;
+                if (ch == '\\') {
+                    ++j;
+                    if (j >= src.size() || (src[j] != '"' && src[j] != '\\')) err("in a string only \\\" and \\\\ are escapes");
+                    ch = src[j];
+                }
+                if (static_cast<unsigned char>(ch) < 32 || static_cast<unsigned char>(ch) > 126)
+                    err("string literal: only ASCII 32..126 (the font of text)");
+                s += ch;
+            }
+            t.k = Tok::Id;
+            t.s = "jc_str_" + std::to_string(strs->size());
+            strs->push_back(s);
+            i = j + 1;
+        } else if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
             size_t j = i;
             while (j < src.size() && (std::isalnum(static_cast<unsigned char>(src[j])) || src[j] == '_')) ++j;
             t.k = Tok::Id;
@@ -715,7 +738,8 @@ private:
             // Both lists must lie in one 2 KB block (the VBL switches only one word of the head): 2 x 16 x (N + 2) <= 2048
             if (peek().k != Tok::Num) err("sprites: count expected");
             sc.sprites = int(next().v);
-            if (sc.sprites < 1 || sc.sprites > 62) err("sprites: 1 to 62");
+            sc.scaled = accept("scaled");
+            if (sc.sprites < 1 || sc.sprites > (sc.scaled ? 30 : 62)) err(sc.scaled ? "sprites: 1 to 30 with scaled" : "sprites: 1 to 62");
         }
         expect(";");
         // Width: whole phrases (4 pixels), at most 384 (line buffer 360
@@ -741,7 +765,7 @@ private:
             sp.name = sc.name + "_spr";
             sp.elem.k = Type::U32;
             sp.space = Space::Dram;
-            sp.count = 4 * sc.sprites;
+            sp.count = int(sc.slot() / 4) * sc.sprites;   // scaled: 8 longwords per sprite
             sp.line = sc.line;
             u.data.insert(u.data.begin(), std::move(sp));
         }
@@ -2238,27 +2262,99 @@ std::string job_lib(const std::vector<JobSig>& js) {
 
 std::string sprite_lib(const Screen& sc) {
     const std::string S = sc.name + "_spr", W = std::to_string(sc.w), H = std::to_string(sc.h);
-    return "gpu fn sprite(i: u32, img: *dram u32, w: i32, h: i32, x: i32, y: i32) {\n"
-           "    var hh: i32 = h; var yy: i32 = y; var p: *dram u32 = img;\n"
-           "    let pw = (w + 3) >> 2;\n"
-           "    if yy < 0 { p += mul16(0 - yy, pw << 3); hh += yy; yy = 0; }\n"
-           "    if yy + hh > " + H + " { hh = " + H + " - yy; }\n"
-           "    if x <= 0 - w { hh = 0; }\n"
-           "    if x >= " + W + " { hh = 0; }\n"
-           "    if hh < 0 { hh = 0; }\n"
-           "    let a: u32 = p;\n"
-           "    var q: *dram u32 = " + S + ";\n"
-           "    q += i << 4;\n"
-           "    q[0] = a << 8;\n"
-           "    q[2] = (pw >> 4) | $8000;\n"
-           "    q[3] = (pw << 28) | (pw << 18) | $C000 | (x & $FFF);\n"
-           "    q[1] = (hh << 14) | (yy << 4);\n"
-           "}\n"
-           "gpu fn sprite_off(i: u32) {\n"
-           "    var q: *dram u32 = " + S + ";\n"
-           "    q += i << 4;\n"
-           "    q[1] = 0;\n"
-           "}\n";
+    const std::string SH = sc.scaled ? "5" : "4";
+    // sprite() as before (16 bits) while the screen is not `scaled`: measured programs stay the same
+    std::string t;
+    if (!sc.scaled)
+        t += "gpu fn sprite(i: u32, img: *dram u32, w: i32, h: i32, x: i32, y: i32) {\n"
+             "    var hh: i32 = h; var yy: i32 = y; var p: *dram u32 = img;\n"
+             "    let pw = (w + 3) >> 2;\n"
+             "    if yy < 0 { p += mul16(0 - yy, pw << 3); hh += yy; yy = 0; }\n"
+             "    if yy + hh > " + H + " { hh = " + H + " - yy; }\n"
+             "    if x <= 0 - w { hh = 0; }\n"
+             "    if x >= " + W + " { hh = 0; }\n"
+             "    if hh < 0 { hh = 0; }\n"
+             "    let a: u32 = p;\n"
+             "    var q: *dram u32 = " + S + ";\n"
+             "    q += i << 4;\n"
+             "    q[0] = a << 8;\n"
+             "    q[2] = (pw >> 4) | $8000;\n"
+             "    q[3] = (pw << 28) | (pw << 18) | $C000 | (x & $FFF);\n"
+             "    q[1] = (hh << 14) | (yy << 4);\n"
+             "}\n";
+    else
+        t += "gpu fn sprite(i: u32, img: *dram u32, w: i32, h: i32, x: i32, y: i32) {\n"
+             "    sprite_put(i, img, w, h, x, y, 4, 0);\n"
+             "}\n";
+    // 1, 2, 4, 8 bits through the CLUT (DEPTH 0..3, INDEX = first entry / 2)
+    t += "gpu fn sprite_clut(i: u32, img: *dram u32, w: i32, h: i32, x: i32, y: i32, depth: u32, base: u32) {\n"
+         "    sprite_put(i, img, w, h, x, y, (depth >> 1) - (depth >> 3), base);\n"
+         "}\n"
+         "gpu fn sprite_put(i: u32, img: *dram u32, w: i32, h: i32, x: i32, y: i32, dc: u32, base: u32) {\n"
+         "    var hh: i32 = h; var yy: i32 = y; var p: *dram u32 = img;\n"
+         "    let pw = ((w << dc) + 63) >> 6;\n"
+         "    var q: *dram u32 = " + S + ";\n"
+         "    q += i << " + SH + ";\n"
+         "    var ty: u32 = 0;\n";
+    if (sc.scaled)
+        // scaled bitmap (TYPE 1): per display line REMAINDER - 1.0, while negative + VSCALE and one source line on;
+        // the line in which HEIGHT reaches 0 is still drawn (measured on hardware). Hence HEIGHT = h - 1 and
+        // REMAINDER = max(VSCALE, 1.0): source line 0 shows in the first line. Cut at the top: the state after D
+        // lines in closed form (k steps, k * VSCALE >= 32 D - REMAINDER).
+        t += "    let sc = q[6];\n"
+             "    if sc != 0 {\n"
+             "        let sx: i32 = sc & 255;\n"
+             "        let sy: i32 = sc >> 8;\n"
+             "        var rem: i32 = 32;\n"
+             "        if sy > 32 { rem = sy; }\n"
+             "        hh = h - 1;\n"
+             "        if yy < 0 {\n"
+             "            let need: i32 = ((0 - yy) << 5) - rem;\n"
+             "            var k: i32 = 0;\n"
+             "            if need > 0 { k = (need + sy - 1) / sy; }\n"
+             "            rem = mul16(k, sy) - need;\n"
+             "            p += mul16(k, pw << 3);\n"
+             "            hh -= k;\n"
+             "            if hh < 0 { hh = 0 - 1; }\n"
+             "            yy = 0;\n"
+             "        }\n"
+             "        if yy >= " + H + " { hh = 0 - 1; }\n"
+             "        if x >= " + W + " { hh = 0 - 1; }\n"
+             "        if x + (mul16(w, sx) >> 5) <= 0 { hh = 0 - 1; }\n"
+             "        q[5] = (rem << 16) | (sy << 8) | sx;\n"
+             "        ty = 1;\n"
+             "    } else {\n";
+    t += "    if yy < 0 { p += mul16(0 - yy, pw << 3); hh += yy; yy = 0; }\n"
+         "    if yy + hh > " + H + " { hh = " + H + " - yy; }\n"
+         "    if x <= 0 - w { hh = 0; }\n"
+         "    if x >= " + W + " { hh = 0; }\n";
+    if (sc.scaled) t += "    }\n";
+    t += "    if hh < 0 { hh = 0; ty = 0; }\n"
+         "    let a: u32 = p;\n"
+         "    q[0] = a << 8;\n"
+         "    q[2] = (pw >> 4) | $8000 | ((base >> 1) << 6);\n"
+         "    q[3] = (pw << 28) | (pw << 18) | $8000 | (dc << 12) | (x & $FFF);\n"
+         "    q[1] = (hh << 14) | (yy << 4) | ty;\n"
+         "}\n"
+         "gpu fn sprite_off(i: u32) {\n"
+         "    var q: *dram u32 = " + S + ";\n"
+         "    q += i << " + SH + ";\n"
+         "    q[1] = 0;\n"
+         "}\n";
+    if (sc.scaled)
+        t += "gpu fn sprite_scale(i: u32, sx: u32, sy: u32) {\n"
+             "    var q: *dram u32 = " + S + ";\n"
+             "    q += i << 5;\n"
+             "    q[6] = ((sy & 255) << 8) | (sx & 255);\n"
+             "}\n";
+    // CLUT (Tom $F00400, 256 entries of 16 bits); a longword writes two entries, the first in the high half
+    t += "gpu fn palette(colours: *dram u32, first: u32, n: u32) {\n"
+         "    var c: *local u32 = $F00400 + ((first >> 1) << 2);\n"
+         "    for k in 0..(n >> 1) {\n"
+         "        c[k] = (colours[k << 1] << 16) | (colours[(k << 1) + 1] & $FFFF);\n"
+         "    }\n"
+         "}\n";
+    return t;
 }
 }  // namespace
 
@@ -2269,9 +2365,27 @@ const char* poly_lib() {
         ;
 }
 
-// sections `//@gouraud`, `//@tex`, `//@shade` (either of both), `//@flat` (neither) up to `//@end`, also nested: only
-// what the program calls goes into the engine (Tom's RAM)
-std::string poly_cut(const std::string& src, bool gouraud, bool tex) {
+// text, num, hex written in jc, lib/jc/text.jc with the font lib/jc/text_font.jc
+const char* text_lib() {
+    return
+#include "jc_text.inc"
+        ;
+}
+// eeprom_read, eeprom_write, eeprom_busy written in jc, lib/jc/eeprom.jc; build.cpp writes the 68000 side
+const char* eeprom_lib() {
+    return
+#include "jc_eeprom.inc"
+        ;
+}
+const char* text_font_lib() {
+    return
+#include "jc_text_font.inc"
+        ;
+}
+
+// sections `//@TAG` up to `//@end`, also nested, kept only if TAG is in `on` (polygons: gouraud, tex, shade, flat;
+// text: num): only what the program calls goes into the engine (Tom's RAM)
+std::string lib_cut(const std::string& src, const std::set<std::string>& on) {
     std::istringstream in(src);
     std::string l, out;
     std::vector<bool> keep{true};
@@ -2283,10 +2397,7 @@ std::string poly_cut(const std::string& src, bool gouraud, bool tex) {
             if (tag == "end") {
                 if (keep.size() > 1) keep.pop_back();
             } else {
-                keep.push_back(keep.back() && (tag == "gouraud" ? gouraud
-                                                : tag == "tex"   ? tex
-                                                : tag == "flat"  ? !gouraud && !tex
-                                                                 : gouraud || tex));
+                keep.push_back(keep.back() && on.count(tag) != 0);
             }
             out += "\n";
             continue;
@@ -2296,7 +2407,28 @@ std::string poly_cut(const std::string& src, bool gouraud, bool tex) {
     return out;
 }
 
-// a call NAME( in the text (the whole identifier, not part of a longer one), comments not excluded
+// the program text without comments and without the contents of string literals ("text(" in a string calls
+// nothing)
+std::string code_only(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+            while (i < text.size() && text[i] != '\n') ++i;
+            out += '\n';
+        } else if (text[i] == '"') {
+            out += '"';
+            for (++i; i < text.size() && text[i] != '"' && text[i] != '\n'; ++i)
+                if (text[i] == '\\') ++i;
+            out += '"';
+        } else {
+            out += text[i];
+        }
+    }
+    return out;
+}
+
+// a call NAME( in the text (the whole identifier, not part of a longer one); pass the text through code_only first
 bool calls_name(const std::string& text, const std::string& name) {
     for (size_t i = text.find(name); i != std::string::npos; i = text.find(name, i + 1)) {
         auto idc = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
@@ -2318,7 +2450,31 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         if (!l.empty() && l.back() == '\r') l.pop_back();
         u.lines.push_back(l);
     }
-    std::vector<Tok> toks = lex(text);
+    std::vector<std::string> strs;
+    std::vector<Tok> toks = lex(text, &strs);
+    if (!strs.empty()) {
+        // every string literal as data in DRAM, four characters per longword (the first in the high byte), 0 at the end
+        std::string d;
+        for (size_t k = 0; k < strs.size(); ++k) {
+            const std::string& s = strs[k];
+            const size_t n = s.size() / 4 + 1;
+            d += "data jc_str_" + std::to_string(k) + ": dram u32[" + std::to_string(n) + "] = {";
+            for (size_t w = 0; w < n; ++w) {
+                uint32_t v = 0;
+                for (size_t b = 0; b < 4; ++b) {
+                    const size_t c = w * 4 + b;
+                    v |= uint32_t(c < s.size() ? static_cast<unsigned char>(s[c]) : 0) << (24 - 8 * b);
+                }
+                d += (w ? ", " : " ") + std::to_string(v);
+            }
+            d += " };\n";
+        }
+        std::vector<Tok> dt = lex(d);
+        dt.pop_back();
+        const int last = toks.back().line;
+        for (Tok& tk : dt) tk.line = last;
+        toks.insert(toks.end() - 1, dt.begin(), dt.end());
+    }
     const std::vector<JobSig> jobs = job_prepass(toks, hot);   // start f(...) / finish f()
     if (!jobs.empty()) {
         std::vector<Tok> d = lex(job_decl(jobs));
@@ -2344,7 +2500,21 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         for (const Func& f : lib.funcs)
             for (const Func& g : u.funcs)
                 if (g.name == f.name) throw CompileError(g.line, g.name + " is defined by the screen with sprites");
-        u.lib = std::move(lib.funcs);
+        // sprite_put is a real call (inlined it takes about 400 bytes per call), only when needed
+        const std::string code = code_only(text);
+        const bool put = sc.scaled || calls_name(code, "sprite_clut");
+        if (!sc.scaled && calls_name(code, "sprite_scale"))
+            throw CompileError(0, "sprite_scale needs a screen with `sprites N scaled`");
+        for (Func& f : lib.funcs) {
+            if (f.name == "sprite_put") {
+                if (!put) continue;
+                f.call = true;
+                f.line = f.end_line = 1;
+                u.funcs.push_back(std::move(f));
+            } else {
+                u.lib.push_back(std::move(f));
+            }
+        }
     }
     if (!u.sounds.empty()) {
         // play()/play_loop()/voice_off() (Tom, with _j for Jerry) and mix() as a library; without its own
@@ -2378,34 +2548,33 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         }
     }
     {
-        // polygons: only when the program calls them and does not define them itself. tri/quad and their loops are
-        // inlined (width and depth stay numbers for the blitter spans); the shared engine is made of real calls, so
-        // that fxdiv (DIVCTRL) never meets `/` and `%` of the calling function.
-        bool want = false, gouraud = false, tex = false;
-        for (const char* n : {"tri", "quad", "tri_gouraud", "quad_gouraud", "tri_tex", "quad_tex"}) {
-            bool own = false;
-            for (const Func& g : u.funcs) own |= g.name == n;
-            const bool c = !own && calls_name(text, n);
-            want |= c;
-            gouraud |= c && std::string(n).find("gouraud") != std::string::npos;
-            tex |= c && std::string(n).find("tex") != std::string::npos;
-        }
-        if (want) {
-            std::vector<Tok> ts = lex(poly_cut(poly_lib(), gouraud, tex));
-            for (Tok& t : ts) t.line = 0;
+        // built-in libraries written in jc (polygons, text, EEPROM): only when the program calls them and does not
+        // define them itself. tri/quad/text/num/hex are inlined (width and depth stay numbers for the blitter spans);
+        // the shared engine is made of real calls, so that fxdiv (DIVCTRL) never meets `/` and `%` of the calling
+        // function.
+        const std::string code = code_only(text);
+        auto called = [&](const char* n) {
+            for (const Func& g : u.funcs)
+                if (g.name == n) return false;
+            return calls_name(code, n);
+        };
+        auto add_lib = [&](const std::string& src, const std::string& what) {
+            std::vector<Tok> ts = lex(src);
+            for (Tok& tk : ts) tk.line = 0;
             Unit lib;
             Parser q(std::move(ts), HotMap{});
             q.unit(lib);
+            const std::string msg = " is a name of the built-in " + what;
             for (const Func& f : lib.funcs)
                 for (const Func& g : u.funcs)
-                    if (g.name == f.name) throw CompileError(g.line, g.name + " is a name of the built-in polygons (tri, quad)");
+                    if (g.name == f.name) throw CompileError(g.line, g.name + msg);
             for (const Rec& r : lib.recs)
                 for (const Rec& s : u.recs)
-                    if (s.name == r.name) throw CompileError(0, r.name + " is a name of the built-in polygons (tri, quad)");
+                    if (s.name == r.name) throw CompileError(0, r.name + msg);
             for (Rec& r : lib.recs) u.recs.push_back(std::move(r));
             for (const Data& d : lib.data)
                 for (const Data& e : u.data)
-                    if (e.name == d.name) throw CompileError(e.line, e.name + " is a name of the built-in polygons (tri, quad)");
+                    if (e.name == d.name) throw CompileError(e.line, e.name + msg);
             for (Data& d : lib.data) u.data.push_back(std::move(d));
             for (Func& f : lib.funcs) {
                 if (f.call) {
@@ -2415,6 +2584,31 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
                     u.lib.push_back(std::move(f));
                 }
             }
+        };
+        bool want = false, gouraud = false, tex = false;
+        for (const char* n : {"tri", "quad", "tri_gouraud", "quad_gouraud", "tri_tex", "quad_tex"}) {
+            const bool c = called(n);
+            want |= c;
+            gouraud |= c && std::string(n).find("gouraud") != std::string::npos;
+            tex |= c && std::string(n).find("tex") != std::string::npos;
+        }
+        if (want) {
+            std::set<std::string> on;
+            if (gouraud) on.insert("gouraud");
+            if (tex) on.insert("tex");
+            if (gouraud || tex) on.insert("shade");
+            else on.insert("flat");
+            add_lib(lib_cut(poly_lib(), on), "polygons (tri, quad)");
+        }
+        const bool numbers = called("num") || called("hex");
+        if (called("text") || numbers) {
+            std::set<std::string> on;
+            if (numbers) on.insert("num");
+            add_lib(lib_cut(std::string(text_font_lib()) + text_lib(), on), "text (text, num, hex)");
+        }
+        if (called("eeprom_read") || called("eeprom_write") || called("eeprom_busy")) {
+            add_lib(eeprom_lib(), "EEPROM access (eeprom_read, eeprom_write, eeprom_busy)");
+            u.uses_eeprom = true;
         }
     }
     if (!u.sounds.empty() || !u.jobs.empty()) {

@@ -152,8 +152,10 @@ struct Screen {
     bool rgb = true;
     bool dbl = false;
     int sprites = 0;   // number of OP sprites above the frame buffer (NAME_spr, sprite(), sprite_off())
+    bool scaled = false;  // `sprites N scaled`: 32-byte slots (scaled bitmap: 3 phrases, 32-byte alignment)
     int line = 0;
-    uint32_t list_bytes() const { return 16u * uint32_t(sprites + 2); }   // per list: image, sprites, STOP
+    uint32_t slot() const { return scaled ? 32u : 16u; }
+    uint32_t list_bytes() const { return slot() * uint32_t(sprites + 2); }   // per list: image, sprites, STOP
     uint32_t buf_longs() const { return uint32_t(w) * uint32_t(h) / 2; }
 };
 
@@ -183,6 +185,7 @@ struct Unit {
     int frame_begin_line = 0, frame_wait_line = 0, frame_fields = 0;
     bool frame_meter = false;  // measurement version: Tom stamps HC/VC per iteration, sum in NAME_ctl[6], count in [7]
     std::vector<Func> lib;   // functions of the compiler in jc (sprite ...), embedded only, never an image of their own
+    bool uses_eeprom = false;  // lib/jc/eeprom.jc is in: the 68000 reads and writes the EEPROM
     bool uses_pad = false;   // pad(n) occurs, the VBL reads the joypads
     std::string file;
     std::vector<std::string> lines;  // source text per line (for comments, report, annotate)

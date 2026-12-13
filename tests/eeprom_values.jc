@@ -1,0 +1,18 @@
+// EEPROM in the simulator: the DRAM copy starts erased ($FFFF), writes keep 16 bits, words wrap at 64.
+gpu fn e(k: u32) -> u32 {
+    if k == 0 { return eeprom_read(5); }
+    if k == 1 {
+        eeprom_write(5, $12345678);
+        return eeprom_read(5);
+    }
+    if k == 2 {
+        eeprom_write(66, 7);                 // word 2
+        return eeprom_read(2) + (eeprom_busy() << 16);
+    }
+    return eeprom_read(63);
+}
+
+test e(0) == $FFFF;
+test e(1) == $5678;
+test e(2) == $10007;
+test e(3) == $FFFF;
