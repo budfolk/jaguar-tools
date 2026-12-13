@@ -37,6 +37,53 @@ int main(void) {
 }
 """
 WANT_MAIN = 32 * 100000 + 29280 + 1
+# E159: double (d0:d1) and long double (hidden pointer in a0) in both directions between gcc and jagc
+ABI_GCC = """
+typedef long double ld;
+double gd; ld gl;
+double j_pass_d(double d);
+ld j_pass_l(int a, ld l, short b);
+double g_ret_d(void) { return gd; }
+ld g_ret_l(void) { return gl; }
+double g_pass_d(int a, double d, char c) { return a + c == 5 ? d : gd; }
+ld g_pass_l(ld l) { return l; }
+double g_call_d(double d) { return j_pass_d(d); }
+ld g_call_l(ld l) { return j_pass_l(1, l, 2); }
+struct T { int a, b, c; };
+struct T j_ret_t(int k);
+struct T g_ret_t(int k) { struct T t = { k, k + 1, k + 2 }; return t; }
+int g_call_t(void) { struct T t = j_ret_t(5); return t.a + t.b * 10 + t.c * 100; }
+"""
+ABI_MAIN = """
+#include <string.h>
+typedef long double ld;
+extern double gd; extern ld gl;
+double g_ret_d(void); ld g_ret_l(void); double g_pass_d(int a, double d, char c); ld g_pass_l(ld l);
+double g_call_d(double d); ld g_call_l(ld l);
+struct T { int a, b, c; };
+struct T g_ret_t(int k); int g_call_t(void);
+struct T j_ret_t(int k) { struct T t = { k, k * 2, k * 3 }; return t; }
+double j_pass_d(double d) { return d; }
+ld j_pass_l(int a, ld l, short b) { return a + b == 3 ? l : gl; }
+static double md; static ld ml;
+int main(void) {
+    unsigned char *p = (unsigned char *)&md, *q = (unsigned char *)&ml;
+    int i, f = 0;
+    for (i = 0; i < 8; ++i) p[i] = 0x11 * (i + 1);
+    for (i = 0; i < 12; ++i) q[i] = 0x13 * (i + 1);
+    gd = md; gl = ml;
+    { double x = g_ret_d(); if (memcmp(&x, &md, 8)) f |= 1; }
+    { ld x = g_ret_l(); if (memcmp(&x, &ml, 12)) f |= 2; }
+    memset(&gd, 0, 8); memset(&gl, 0, 12);
+    { double x = g_pass_d(2, md, 3); if (memcmp(&x, &md, 8)) f |= 4; }
+    { ld x = g_pass_l(ml); if (memcmp(&x, &ml, 12)) f |= 8; }
+    { double x = g_call_d(md); if (memcmp(&x, &md, 8)) f |= 16; }
+    { ld x = g_call_l(ml); if (memcmp(&x, &ml, 12)) f |= 32; }
+    { struct T t = g_ret_t(7); if (t.a != 7 || t.b != 8 || t.c != 9) f |= 64; }
+    if (g_call_t() != 5 + 100 + 1500) f |= 128;
+    return f;
+}
+"""
 PLAIN_C = "int add3(int a, int b, int c) { return a + b + c; }\n"
 MAIN2_C = "int add3(int a, int b, int c);\nint main(void) { return add3(1, 20, 300); }\n"
 
@@ -118,6 +165,15 @@ def main():
         r = subprocess.run([sys.executable, str(HERE / "cbuild.py"), str(d / "main2.c"), str(d / "plain.o"),
                             "--out", str(d / "b2"), "--run", "10"], capture_output=True, text=True, env=env)
         check(r.returncode == 0 and "4A 43 4F 4B 00 00 01 41" in r.stdout, "cbuild with ELF object (gcc -c)",
+              (r.stdout + r.stderr).strip()[-300:])
+        # 4. double and long double across the gcc <-> jagc boundary (E159)
+        (d / "abig.c").write_text(ABI_GCC)
+        (d / "abim.c").write_text(ABI_MAIN)
+        r = subprocess.run([sys.executable, str(HERE / "cbuild.py"), str(d / "abim.c"), "--gcc", str(gcc),
+                            "--with-gcc", str(d / "abig.c"), "--out", str(d / "b3"), "--run", "10"],
+                           capture_output=True, text=True, env=env)
+        check(r.returncode == 0 and "4A 43 4F 4B 00 00 00 00" in r.stdout,
+              "double/long double/12-byte struct between gcc and jagc (return, arguments, both directions)",
               (r.stdout + r.stderr).strip()[-300:])
     print(f"gcccheck: {ok} right, {bad} wrong")
     return 1 if bad else 0

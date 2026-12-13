@@ -1585,7 +1585,7 @@ static void plan_modref(GenCtx& g, Unit& u) {
       auto& m = g.modref[o];
       mr_walk(o->body, m, cg[o]);
       // struct return through a hidden result, struct parameters: be careful
-      if (is_record(unqual(unqual(o->ty)->base))) m.all = true;
+      if (is_record(unqual(unqual(o->ty)->base)) || unqual(unqual(o->ty)->base)->k == TY_LDOUBLE) m.all = true;  // E159
     }
   bool ch = true;
   while (ch) {

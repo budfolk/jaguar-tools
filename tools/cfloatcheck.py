@@ -81,7 +81,6 @@ REJECT = [
     "double f(double a) { return a != a; }",
     "int f(float a, float b) { return a || b; }",
     "float f(float a) { return (float)-a; }",
-    "double f(int c, double a, double b) { return c ? a : b; }",  # ?: goes through arith_conv: rejected on purpose
 ]
 ACCEPT = [
     "float f(float a) { return a; }",
@@ -99,6 +98,11 @@ ACCEPT = [
     "float t[2]; float f(int i) { return t[i]; }",
     "void f(float *a, const float *b) { *a = *b; }",
     "float x; float *p = &x;",
+    # E159: ?: with the same floating point type only selects a bit pattern
+    "double f(int c, double a, double b) { return c ? a : b; }",
+    "long double f(int c, long double a, long double b) { return c ? a : b; }",
+    "float f(int c, float a, float b) { return c ? a : b; }",
+    "double g; double f(int k) { return (k++, g); }",
 ]
 
 ok = bad = 0
@@ -115,5 +119,20 @@ for want_ok, cases in ((False, REJECT), (True, ACCEPT)):
         else:
             bad += 1
             print(f"WRONG ({'accept' if want_ok else 'reject'}): {src}\n  rc {r.returncode}: {msg.strip()}")
+# E159: complete copies (double 8, long double 12 bytes): tests/fcopy.c in the emulator, byte comparison per copy path
+src = COMP / "tests" / "fcopy.c"
+exe = ".exe" if os.name == "nt" else ""
+jr = os.environ.get("JAGRUN") or next((str(c) for c in (COMP / "bin" / f"jagrun{exe}",
+                                                       COMP / "build" / "pkg" / "emu" / f"jagrun{exe}") if c.exists()), None)
+if not jr or not src.exists():
+    print("cfloatcheck: fcopy.c skipped (no jagrun)")
+else:
+    r = subprocess.run([sys.executable, str(COMP / "tools" / "cbuild.py"), str(src), "--out", str(d / "fcopy"),
+                        "--run", "20"], capture_output=True, text=True, env=dict(os.environ, JAGRUN=jr))
+    if r.returncode == 0 and "4A 43 4F 4B 00 00 00 00" in r.stdout:
+        ok += 1
+    else:
+        bad += 1
+        print(f"WRONG fcopy.c (error count*1000 + first check in the 2nd long word):\n{(r.stdout + r.stderr).strip()[-400:]}")
 print(f"cfloatcheck: {ok} right, {bad} wrong")
 sys.exit(1 if bad else 0)

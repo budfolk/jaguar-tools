@@ -1,7 +1,7 @@
 // jagc: instruction selection. Typed tree -> MFunc (68000 instructions with virtual registers).
 // Calling convention as gcc m68k-elf: arguments right to left on the
 // stack, 4 bytes each (smaller ones right-aligned), 64 bit high word first; result in d0 (64 bit d0:d1), structs of
-// 1, 2, 4, 8 bytes in d0/d1, larger ones via a1; d0/d1/a0/a1 free, a5 fixed (global register variable).
+// 1, 2, 4, 8 bytes in d0/d1, larger ones and long double via a hidden pointer in a0; d0/d1/a0/a1 free, a5 fixed (global register variable).
 #include <cstdint>
 #include <algorithm>
 #include <array>
@@ -28,10 +28,15 @@ bool tsigned(TypeP t) {
   if (t->k == TY_PTR) return false;
   return is_integer(t) && !is_unsigned(t);
 }
+// E159: double (8 bytes) travels as a bit pattern through the 64-bit path (register pair, returned in d0:d1 like
+// gcc); jagc does not compute with it (E155/E158), it is only copied, passed and returned.
 bool t64(TypeP t) {
   t = unqual(t);
-  return t->k == TY_LLONG || t->k == TY_ULLONG;
+  return t->k == TY_LLONG || t->k == TY_ULLONG || t->k == TY_DOUBLE;
 }
+// E159: long double (12 bytes) is treated like a 12-byte struct: copied in memory, returned via the hidden
+// pointer (gcc m68k-elf does the same).
+bool is_blob(TypeP t) { return is_record(t) || unqual(t)->k == TY_LDOUBLE; }
 
 namespace {
 
@@ -766,7 +771,7 @@ struct ISel {
     if (!st) return true;
     st = unqual(st);
     gt = unqual(gt);
-    if (is_record(st) || is_record(gt)) return true;
+    if (is_blob(st) || is_blob(gt)) return true;
     if (tsize(st) == 1 || tsize(gt) == 1) return true;   // char accesses may hit anything
     bool sp = is_ptr(st), gp = is_ptr(gt);
     if (sp || gp) return sp && gp;
@@ -1543,7 +1548,7 @@ struct ISel {
       case N_CALL: case N_ASSIGN: case N_COND: case N_STMTEXPR: case N_VA_ARG: {
         V v = expr(e);
         if (v.o.is_mem()) return v.o;
-        if (v.o.k == Op::REG && is_record(e->ty)) return Op::ind(v.o.r, 0);
+        if (v.o.k == Op::REG && is_blob(e->ty)) return Op::ind(v.o.r, 0);
         fail("cannot take the address of an expression");
       }
       case N_COMMA:
@@ -1662,7 +1667,7 @@ struct ISel {
     TypeP tu = unqual(to), fu = unqual(from);
     if (tu->k == TY_VOID) return V{};
     if (tu->k == TY_BOOL && fu->k != TY_BOOL) return to_bool(v, from);
-    if (is_record(tu) || tu->k == TY_ARRAY) return v;
+    if (is_blob(tu) || tu->k == TY_ARRAY) return v;
     if (fu->k == TY_ARRAY || fu->k == TY_FUNC) fail("internal: array without decay");
     bool f64 = t64(from), to64 = t64(to);
     if (f64 && to64) return v;
@@ -3065,7 +3070,7 @@ struct ISel {
       case N_DEREF: case N_MEMBER: {
         if (e->k == N_MEMBER && e->mem->bit_width >= 0) return bf_read(bitfield(e, false));
         TypeP t = unqual(e->ty);
-        if (is_record(t) || t->k == TY_ARRAY) return V{addr_of(e)};
+        if (is_blob(t) || t->k == TY_ARRAY) return V{addr_of(e)};
         Op m = addr_of(e, tsize(t));
         if (!want && !e->ty->is_volatile) {
           if (m.k == Op::POSTINC || m.k == Op::PREDEC) em("tst", szc(tsize(t)), Op(), m);
@@ -3175,7 +3180,7 @@ struct ISel {
           else em("add", 'l', Op::imm(step), ap);
         }
         Op m = Op::ind(a, s < 4 ? 4 - s : 0);
-        if (is_record(e->ty)) return V{m};
+        if (is_blob(e->ty)) return V{m};
         return load_mem(m, e->ty);
       }
       case N_RETADDR: {
@@ -3184,7 +3189,7 @@ struct ISel {
       }
       case N_COMPOUND_LIT: {
         Op m = addr_of(e);
-        if (is_record(e->ty) || unqual(e->ty)->k == TY_ARRAY) return V{m};
+        if (is_blob(e->ty) || unqual(e->ty)->k == TY_ARRAY) return V{m};
         return load_mem(m, e->ty);
       }
       case N_NOP: return V{};
@@ -3217,7 +3222,7 @@ struct ISel {
       label(Le);
       return V{};
     }
-    if (is_record(t)) {
+    if (is_blob(t)) {
       int r = na();
       branch(e->a, false, Lf);
       { Op m = addr_of(e->b); V a = address(m); mov(4, a.o, Op::reg(r)); }
@@ -3261,7 +3266,7 @@ struct ISel {
   V assign(Node* e, bool want) {
     Node* l = e->a;
     TypeP t = unqual(l->ty);
-    if (is_record(t)) {
+    if (is_blob(t)) {
       Op src = addr_of(e->b);
       Op dst = addr_of(l, 0, true);
       if (src.k == Op::POSTINC || src.k == Op::PREDEC) fail("internal: struct from (An)+");
@@ -3675,10 +3680,10 @@ struct ISel {
       g.referenced.insert(f->a->obj);
       direct = g.name_of(f->a->obj);
     }
-    // struct result in memory: space at the caller, pointer in a1
+    // struct result in memory: space at the caller, pointer in a0
     int rslot = -1;
     bool hidden = false;
-    if (is_record(rt)) {
+    if (is_blob(rt)) {
       rslot = new_slot(rt->size, 2, "ergebnis");
       hidden = !struct_in_regs(rt);
     }
@@ -3688,7 +3693,7 @@ struct ISel {
       Node* a = e->list[i];
       cur_node = a;
       TypeP at = unqual(a->ty);
-      if (is_record(at)) {
+      if (is_blob(at)) {
         int sz = (at->size + 3) & ~3;
         Op src = addr_of(a);
         em("lea", 'l', Op::ind(SP, -sz), Op::reg(SP));
@@ -3712,8 +3717,8 @@ struct ISel {
     }
     std::vector<int> uses;
     if (hidden) {
-      em("lea", 'l', Op::frame(rslot), Op::reg(A1));
-      uses.push_back(A1);
+      em("lea", 'l', Op::frame(rslot), Op::reg(A0));
+      uses.push_back(A0);
     }
     if (!direct.empty()) {
       call_sym(direct, uses, f->a->obj);
@@ -3733,7 +3738,7 @@ struct ISel {
     --arg_depth;
     pop(pushed);
     if (rt->k == TY_VOID) return V{};
-    if (is_record(rt)) {
+    if (is_blob(rt)) {
       if (!hidden) {
         int s = rt->size;
         if (s == 8) {
@@ -4406,7 +4411,7 @@ struct ISel {
   void ret_value(Node* e) {
     TypeP rt = unqual(unqual(fn->ty)->base);
     if (rt->k == TY_VOID) { expr(e, false); return; }
-    if (is_record(rt)) {
+    if (is_blob(rt)) {
       Op src = addr_of(e);
       if (struct_in_regs(rt)) {
         int s = rt->size;
@@ -4626,10 +4631,10 @@ struct ISel {
     for (int i = 0; i < NPHYS; ++i) F.vi[i] = {is_areg(i) ? RC_A : RC_D, 4};
     F.exit_label = nl();
     if (fn->body) { cur_node = fn->body; cur_file = -1; }
-    // result via a1
-    if (is_record(rt) && !struct_in_regs(rt)) {
+    // result via a0 (gcc m68k-elf: M68K_STRUCT_VALUE_REGNUM = a0; up to E159 wrongly a1)
+    if (is_blob(rt) && !struct_in_regs(rt)) {
       ret_hidden = na();
-      em("move", 'l', Op::reg(A1), Op::reg(ret_hidden));
+      em("move", 'l', Op::reg(A0), Op::reg(ret_hidden));
     }
     // parameters
     long long off = 0;
@@ -4683,7 +4688,7 @@ struct ISel {
     r.op = "RET";
     r.push = push;
     if (rt->k != TY_VOID) r.xuse.push_back(D0);
-    if (t64(rt) || (is_record(rt) && rt->size == 8)) r.xuse.push_back(D1);
+    if (t64(rt) || (is_blob(rt) && rt->size == 8)) r.xuse.push_back(D1);
     push_mi(r);
   }
 };

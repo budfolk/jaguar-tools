@@ -1009,7 +1009,8 @@ class Parser {
     need(":");
     Node* f = decay(cond_expr());
     TypeP tt = unqual(t->ty), ft = unqual(f->ty);
-    if (is_arith(tt) && is_arith(ft)) { arith_conv(t, f); n->ty = t->ty; }
+    if (is_float(tt) && tt == ft) n->ty = tt;  // E159: same floating point type: ?: only selects a bit pattern
+    else if (is_arith(tt) && is_arith(ft)) { arith_conv(t, f); n->ty = t->ty; }
     else if (tt->k == TY_VOID || ft->k == TY_VOID) n->ty = &g_void;
     else if (is_ptr(tt) && is_ptr(ft)) {
       n->ty = tt;
