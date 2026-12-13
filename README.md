@@ -46,6 +46,24 @@ Coding agents (Claude Code, Cursor, Copilot and others) can read everything abou
 <https://atari-jaguar.com/ai/>: start with `/llms.txt` or `/ai/start.md`. `jagrun PROGRAM --agent` gives the agent a JSON session with the
 emulator, `jagrun PROGRAM --advise` says what slows a program down.
 
+## Starting with your own boot ROM
+
+The emulator in the packages (jagemu, jagrun) starts programs without a boot ROM, with its own start code; no Atari
+boot ROM is included. If you have your own boot ROM image, cartridges can start through it:
+
+- Command line: `jagemu --bios FILE cartridge.j64` (also `jagrun --bios FILE ...`).
+- Menu: File > Boot ROM > "Choose boot ROM file ..." and "Start cartridges with the boot ROM" (saved in
+  `jagemu.ini`, section `[boot]`).
+
+The boot ROM only starts cartridges; COF and ABS programs start without it.
+
+Red screen: a real Jaguar's boot ROM checks the signed boot block at the start of the cartridge and shows a red
+screen if it is missing or not signed with the console key. The emulator does the same with your boot ROM and says
+why ("cartridge not signed ..."). Remedies: start without the boot ROM, give the cartridge a valid boot block
+(`jagcart --boot`), or skip the check with `--ignore-signature` (together with `--bios`) or File > Boot ROM > "Ignore
+cartridge signature" (off by default). An unsigned cartridge then passes the check; neither the boot ROM file nor the
+cartridge file is changed. On a real console the same cartridge still shows the red screen.
+
 ## Folders
 
 | Folder | Contents |
@@ -62,5 +80,9 @@ emulator, `jagrun PROGRAM --advise` says what slows a program down.
 The tools are under the [MIT license](LICENSE): free for everything, with the copyright notice kept. Code that ends up
 in a game (`rt/`, `lib/`, examples, generated code) is under MIT-0 and needs no credit:
 [LICENSE-games.md](LICENSE-games.md).
+
+The emulator programs in the downloaded packages (jagemu, jagrun) are free of charge for any purpose, also for
+commercial games, and may be passed on only unchanged; their source will follow later. Each package lists all terms in
+its `LICENSE.md`.
 
 Support is not promised. Bug reports and corrections are welcome, best with the smallest program that shows the problem.
