@@ -17,7 +17,7 @@ affiliated with Atari. Written with AI assistance.
 ## Just use it
 
 Ready-made packages for Windows, Linux and macOS, together with the emulator:
-<https://atari-jaguar.com/tools/>. The source of the emulator is not in this repository.
+<https://atari-jaguar.com/tools/>. The source of the emulator is not in this repository yet; it will follow once its code is ready.
 
 ## Build
 
