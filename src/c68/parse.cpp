@@ -144,11 +144,13 @@ class Parser {
   // E155: jagc has no floating point arithmetic (no FPU, no soft-float library). Declaring and copying works
   // (bit patterns); any arithmetic, conversion or condition with float/double/long double is an error instead of
   // silent integer code (audit: float a + b produced add.l).
+  int unevaluated_ = 0;  // E158: nothing is computed inside sizeof/_Alignof, floating point is allowed there
   void no_float(TypeP t, const char* what) {
-    if (t && is_float(t))
+    if (t && is_float(t) && !unevaluated_)
       fail(std::string("floating point is not supported (") + what + "): jagc has no float arithmetic for the 68000 "
-           "(no FPU, no soft-float library); use fixed point, for example 16.16 in an int, or compile this file with "
-           "an m68k-elf gcc: tools/cbuild.py ... --gcc GCC --with-gcc FILE.c (docs/program-build.md)");
+           "(no FPU, no soft-float library); rewrite it in fixed point, for example 16.16 in an int, which is also much "
+           "faster on the Jaguar; only if that is not possible, compile this file with an m68k-elf gcc: "
+           "tools/cbuild.py ... --gcc GCC --with-gcc FILE.c (docs/program-build.md)");
   }
   Node* cond_of(Node* e) {
     e = decay(e);
@@ -659,11 +661,18 @@ class Parser {
   // ---- Expressions: types and conversions
   static bool is_lvalue_kind(NK k) { return k == N_VAR || k == N_DEREF || k == N_MEMBER || k == N_COMPOUND_LIT || k == N_STR; }
 
+  // E158: every type conversion (implicit via cast(), explicit in cast_expr) checks for floating point here; only
+  // the same type (qualifiers ignored) and (void) stay allowed.
+  void check_conv(TypeP from, TypeP to) {
+    if (!from || !to) return;
+    TypeP a = unqual(from), b = unqual(to);
+    if (a != b && b->k != TY_VOID && (is_float(a) || is_float(b))) no_float(is_float(a) ? a : b, "conversion");
+  }
   Node* cast(Node* e, TypeP t) {
     if (!e->ty) return e;
     TypeP a = unqual(e->ty), b = unqual(t);
     if (a == b && e->ty->is_const == t->is_const) return e;
-    if (a != b && (is_float(a) || is_float(b))) no_float(is_float(a) ? a : b, "conversion");
+    check_conv(a, b);
     Node* n = nn(N_CAST);
     n->file = e->file; n->line = e->line;
     n->a = e;
@@ -1052,6 +1061,7 @@ class Parser {
         return postfix_expr();
       }
       Node* e = decay(cast_expr());
+      check_conv(e->ty, t);  // E158: (int)f, (float)i bypassed cast()
       Node* n = nn(N_CAST, &at);
       n->a = e;
       n->ty = t;
@@ -1062,9 +1072,14 @@ class Parser {
 
   Node* unary_expr() {
     Token at = tok();
-    if (eat("+")) { Node* e = decay(cast_expr()); return cast(e, promote(e->ty)); }
+    if (eat("+")) {
+      Node* e = decay(cast_expr());
+      no_float(e->ty, "unary + or -");  // E158: -d on a double produced neg.l
+      return cast(e, promote(e->ty));
+    }
     if (eat("-")) {
       Node* e = decay(cast_expr());
+      no_float(e->ty, "unary + or -");
       e = cast(e, promote(e->ty));
       Node* n = nn(N_NEG, &at); n->a = e; n->ty = e->ty;
       return n;
@@ -1072,6 +1087,7 @@ class Parser {
     if (eat("!")) { Node* n = nn(N_NOT, &at); n->a = cond_of(cast_expr()); n->ty = &g_int; return n; }
     if (eat("~")) {
       Node* e = decay(cast_expr());
+      no_float(e->ty, "~");
       e = cast(e, promote(e->ty));
       Node* n = nn(N_BITNOT, &at); n->a = e; n->ty = e->ty;
       return n;
@@ -1118,7 +1134,9 @@ class Parser {
         need(")");
         if (is("{")) { /* sizeof (T){...} */ fail("sizeof applied to compound literal"); }
       } else {
+        ++unevaluated_;
         t = unary_expr()->ty;
+        --unevaluated_;
       }
       long long v = al ? t->align : t->size;
       if (!al && unqual(t)->k == TY_VOID) v = 1;

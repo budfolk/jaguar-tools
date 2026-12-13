@@ -87,11 +87,16 @@ and links a program that is loaded and started at $4000.
 
 **Limits (E155):** jagc is the C compiler of this package and the normal way to build C for the 68000. It has no
 floating point (the 68000 has no FPU): `float` and `double` may be declared and copied, but any arithmetic,
-comparison or conversion with them stops the build with an error. The usual answer on the Jaguar is fixed point (for
-example 16.16 in an `int`), which is also much faster on the 68000 than soft float.
+comparison or conversion with them stops the build with an error.
 
-**When jagc is not enough: gcc as the alternative (E157).** Only if jagc cannot build a piece of your code, an
-m68k-elf gcc (not part of this package) can take over just those files. Examples where this happens:
+**First choice: rewrite the code.** When jagc rejects something, changing the code is better than switching
+compilers, because the result runs faster on the Jaguar: floats become fixed point (for example 16.16 in an `int`,
+what Jaguar games do anyway; Tom and Jerry have no floats either). A fixed-point addition is one 68000 instruction and
+a multiply a few, while gcc's soft float calls a libgcc routine of many instructions for every `+`, `*` or
+conversion. A rejected construct usually needs only its one line rewritten.
+
+**When rewriting is not possible: gcc as the alternative (E157).** Only if a piece of code cannot be rewritten for
+now, an m68k-elf gcc (not part of this package) can take over just those files, at the cost of speed. Examples:
 - C ported from a PC game that computes with `float` or `double` (a physics step, a 3D camera, a random number
   generator with `double`), and rewriting it in fixed point is not worth it now: jagc stops with "floating point is
   not supported".

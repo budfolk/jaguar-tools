@@ -3091,6 +3091,9 @@ struct ISel {
       }
       case N_CAST: {
         if (unqual(e->ty)->k == TY_VOID) { expr(e->a, false); return V{}; }
+        // E158: safety net behind the parser: conversion from or to floating point only for the same type
+        if ((is_float(e->ty) || is_float(e->a->ty)) && unqual(e->ty) != unqual(e->a->ty))
+          fail("internal: floating point conversion reached code generation");
         V v = expr(e->a);
         return cast(v, e->a->ty, e->ty);
       }
@@ -3098,6 +3101,7 @@ struct ISel {
       case N_XOR:
         return want ? binop_cse(e) : binop(e);
       case N_NEG: case N_BITNOT: {
+        if (is_float(e->ty)) fail("internal: floating point operation reached code generation");  // E158
         if (t64(e->ty)) {
           V a = own64(expr(e->a));
           if (e->k == N_NEG) { em("neg", 'l', Op(), a.o); em("negx", 'l', Op(), a.hi); }
