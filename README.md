@@ -57,6 +57,12 @@ boot ROM is included. If you have your own boot ROM image, cartridges can start 
 
 The boot ROM only starts cartridges; COF and ABS programs start without it.
 
+Free boot ROM: `rt/boot/budboot.s` (MIT) is a boot ROM written only from observed behaviour, with no Atari code. The
+emulator has it built in: `--bios budboot` (or `boot.rom=budboot` in the ini) starts cartridges through a real boot
+path without Atari's ROM. With `boot.check=signature` it verifies the cartridge's signed boot block like a console;
+for this it contains the console's public key, which is present in every Jaguar. The default `boot.check=any` starts
+every cartridge. Build: `jagasm -fr budboot.s -o budboot.bin`, then pad to 128 KB with $FF.
+
 Red screen: a real Jaguar's boot ROM checks the signed boot block at the start of the cartridge and shows a red
 screen if it is missing or not signed with the console key. The emulator does the same with your boot ROM and says
 why ("cartridge not signed ..."). Remedies: start without the boot ROM, give the cartridge a valid boot block
