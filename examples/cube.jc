@@ -1,0 +1,142 @@
+// Rotating cube: six textured quads with the built-in polygons (quad_tex), drawn by Tom and the blitter into a
+// double-buffered 320 x 240 screen. Every frame Tom turns the eight corners (16.16 fixed point, sine table), projects
+// them, drops the faces that look away from the viewer and fills the others with a 64 x 64 texture each.
+// Build: python tools/jcbuild.py examples/cube.jc
+// Run:   jagemu examples/build/cube.cof; without a window:
+//        jagrun examples/build/cube.cof --frames 120 --shot-every 60 cube
+
+screen scr: 320 x 240 rgb16 double;
+
+// sin(2 pi k / 128) in 16.16; cos is sn[(k + 32) & 127]
+data sn: dram i32[128] = {
+    $0, $C90, $1918, $2590, $31F1, $3E34, $4A50, $563E,
+    $61F8, $6D74, $78AD, $839C, $8E3A, $9880, $A268, $ABEB,
+    $B505, $BDAF, $C5E4, $CD9F, $D4DB, $DB94, $E1C6, $E76C,
+    $EC83, $F109, $F4FA, $F854, $FB15, $FD3B, $FEC4, $FFB1,
+    $10000, $FFB1, $FEC4, $FD3B, $FB15, $F854, $F4FA, $F109,
+    $EC83, $E76C, $E1C6, $DB94, $D4DB, $CD9F, $C5E4, $BDAF,
+    $B505, $ABEB, $A268, $9880, $8E3A, $839C, $78AD, $6D74,
+    $61F8, $563E, $4A50, $3E34, $31F1, $2590, $1918, $C90,
+    $0, -$C90, -$1918, -$2590, -$31F1, -$3E34, -$4A50, -$563E,
+    -$61F8, -$6D74, -$78AD, -$839C, -$8E3A, -$9880, -$A268, -$ABEB,
+    -$B505, -$BDAF, -$C5E4, -$CD9F, -$D4DB, -$DB94, -$E1C6, -$E76C,
+    -$EC83, -$F109, -$F4FA, -$F854, -$FB15, -$FD3B, -$FEC4, -$FFB1,
+    -$10000, -$FFB1, -$FEC4, -$FD3B, -$FB15, -$F854, -$F4FA, -$F109,
+    -$EC83, -$E76C, -$E1C6, -$DB94, -$D4DB, -$CD9F, -$C5E4, -$BDAF,
+    -$B505, -$ABEB, -$A268, -$9880, -$8E3A, -$839C, -$78AD, -$6D74,
+    -$61F8, -$563E, -$4A50, -$3E34, -$31F1, -$2590, -$1918, -$C90
+};
+// corner i: x = +1 if bit 0, y = +1 if bit 1, z = +1 if bit 2 (else -1); four corners per face, counterclockwise
+// seen from outside
+data face: dram u32[24] = { 4, 6, 2, 0,  1, 3, 7, 5,  0, 1, 5, 4,  6, 7, 3, 2,  2, 3, 1, 0,  4, 5, 7, 6 };
+// face colours (rgb16: red 15..11, blue 10..6, green 5..0)
+data fcol: dram u32[6] = { $F800, $07C0, $003F, $F83F, $FFC0, $07FF };
+data tex: dram u32[12288];   // six textures of 64 x 64 pixels, 16 bits
+data pt: local i32[16];      // screen x, y of the corners (16.16)
+// one face for quad_tex: x, y, u, v per corner; u, v stay the same for every face: 0.5 .. 63.5 (texel centres, inside
+// the texture)
+data vq: local i32[16] = { 0, 0, $8000, $8000,  0, 0, $3F8000, $8000,  0, 0, $3F8000, $3F8000,  0, 0, $8000, $3F8000 };
+
+// a checkerboard in the face colour and half of it, with a white frame
+gpu overlay fn make_tex() {
+    var p: *dram u32 = tex;
+    for f in 0..6 {
+        let c = fcol[f];
+        for y in 0..64 {
+            for x in 0..32 {
+                var w: u32 = c;
+                if (((x >> 2) ^ (y >> 3)) & 1) != 0 {
+                    w = (c >> 1) & $7BDF;
+                }
+                if y == 0 || y == 63 || x == 0 || x == 31 {
+                    w = $FFFF;
+                }
+                p[0] = (w << 16) | w;
+                p += 4;
+            }
+        }
+    }
+}
+
+// turn the corners about y (angle k) and x (angle 3k/4), move them 3.5 away and project: 150 pixels per unit at
+// distance 1, screen centre 160, 120
+gpu overlay fn turn(k: u32) {
+    let ay = k & 127;
+    let ax = (mul16(k, 3) >> 2) & 127;
+    let sy = sn[ay];
+    let cy = sn[(ay + 32) & 127];
+    let sx = sn[ax];
+    let cx = sn[(ax + 32) & 127];
+    for i in 0..8 {
+        // the corners are +-1: x * cos and x * sin are +-cos and +-sin
+        var xc: i32 = cy;
+        var xs: i32 = sy;
+        if (i & 1) == 0 {
+            xc = 0 - cy;
+            xs = 0 - sy;
+        }
+        var yc: i32 = cx;
+        var ys: i32 = sx;
+        if (i & 2) == 0 {
+            yc = 0 - cx;
+            ys = 0 - sx;
+        }
+        var zc: i32 = cy;
+        var zs: i32 = sy;
+        if (i & 4) == 0 {
+            zc = 0 - cy;
+            zs = 0 - sy;
+        }
+        let x1 = xc + zs;
+        let z1 = zc - xs;
+        let y2 = yc - fxmul(z1, sx);
+        let z2 = ys + fxmul(z1, cx) + $38000;
+        let f = fxdiv($960000, z2);
+        pt[i << 1] = $A00000 + fxmul(x1, f);
+        pt[(i << 1) + 1] = $780000 - fxmul(y2, f);
+    }
+}
+
+gpu overlay fn draw(p: *dram u32) {
+    blit_fill(p, 38400, $18C618C6);   // dark grey
+    for f in 0..6 {
+        let b = f << 2;
+        let i0 = face[b] << 1;
+        let i1 = face[b + 1] << 1;
+        let i2 = face[b + 2] << 1;
+        // facing the viewer when the corners run clockwise on the screen (y down)
+        let dx1 = (pt[i1] - pt[i0]) >> 16;
+        let dy1 = (pt[i1 + 1] - pt[i0 + 1]) >> 16;
+        let dx2 = (pt[i2] - pt[i0]) >> 16;
+        let dy2 = (pt[i2 + 1] - pt[i0 + 1]) >> 16;
+        if imul16(dx1, dy2) - imul16(dy1, dx2) > 0 {
+            for c in 0..4 {
+                let j = face[b + c] << 1;
+                let q = c << 2;
+                vq[q] = pt[j];
+                vq[q + 1] = pt[j + 1];
+            }
+            var t: *dram u32 = tex;
+            t += mul16(f, 8192);
+            quad_tex(p, 320, 240, 16, vq, t, 64);
+        }
+    }
+    blit_wait();
+}
+
+gpu fn main() -> u32 {
+    make_tex();
+    var k: u32 = 0;
+    frame {
+        let b = k & 1;
+        var p: *dram u32 = scr;
+        if b != 0 {
+            p += 153600;
+        }
+        turn(k);
+        draw(p);
+        scr_ctl[0] = b;                 // show this buffer from the next field on
+        k += 1;
+    }
+    return 0;
+}

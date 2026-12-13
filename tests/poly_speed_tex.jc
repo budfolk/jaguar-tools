@@ -1,0 +1,11 @@
+// cycles per polygon (texture), 320 x 240 x 16 bit, one call with blit_wait at the end; sizes in
+// docs/language-details.md. Measured in jagcc's simulator and in jagrun.
+data fb: dram u32[38400];
+data tx: dram u32[2048];
+data vm: local i32[16] = { $640000, $3C0000, $8000, $8000, $A00000, $500000, $3F8000, $A0000, $780000, $780000, $140000, $3F8000, $0, $0, $0, $0 };
+gpu fn s_tri() -> u32 {
+    tri_tex(fb, 320, 240, 16, vm, tx, 64);
+    blit_wait();
+    return 0;
+}
+test s_tri() passes 8;   // 1800 pixels

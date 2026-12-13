@@ -134,6 +134,28 @@ blit_sprite(image, width, depth, x, y, src, swidth, sx, sy, n[, key]);   // copy
 
 A blit starts and the function goes on at once; the next blit waits for the last one by itself.
 
+## Polygons (Tom): `tri`, `quad`
+
+```
+data v: local i32[16];                     // corners: x, y, a, b per corner, 16.16 screen coordinates
+tri(image, width, height, depth, v, colour);           // filled triangle, colour = one pixel ($F800)
+quad(image, width, height, depth, v, colour);          // convex quad, 4 corners
+tri_gouraud(image, width, height, v, colour);          // shaded (CRY): a = intensity 0 .. 255 per corner
+quad_gouraud(image, width, height, v, colour);
+tri_tex(image, width, height, depth, v, tex, twidth);  // affine texture: a = u, b = v in texels per corner
+quad_tex(image, width, height, depth, v, tex, twidth);
+```
+
+- Corners clockwise or counterclockwise, both are filled; a quad must be convex. A pixel is filled when its centre
+  lies inside (top-left rule), so two polygons with a common edge leave neither a gap nor an overlap.
+- Clipped at the image edges: x to 0 .. `width`-1, y to 0 .. `height`-1. Texture coordinates are not wrapped: keep u
+  and v inside the texture (0.5 .. 63.5 for 64 texels).
+- `width`, `height`, `depth` and `twidth` are numbers in the source (like `blit_span`); `v` is local data.
+- Cost (jagrun, 320 x 240, 16 bits): flat triangle of 50 pixels 3593 cycles, 1800 pixels 12172, quad 64 x 64 12721;
+  Gouraud 1800 pixels 33200; texture 1800 pixels 43373, quad 64 x 64 64668. Tom's RAM: 1.5 to 2.2 KB for the shared
+  code and its data (names starting with poly_ are taken), each call site 300 to 450 bytes more. Example:
+  `examples/cube.jc` (a rotating textured cube).
+
 ## Sound
 
 ```

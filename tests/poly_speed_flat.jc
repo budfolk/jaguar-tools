@@ -1,0 +1,23 @@
+// cycles per polygon (flat), 320 x 240 x 16 bit, one call with blit_wait at the end; sizes in
+// docs/language-details.md. Measured in jagcc's simulator and in jagrun.
+data fb: dram u32[38400];
+data vs: local i32[16] = { $640000, $640000, $0, $0, $6E0000, $680000, $0, $0, $670000, $6F0000, $0, $0, $0, $0, $0, $0 };
+data vm: local i32[16] = { $640000, $3C0000, $140000, $0, $A00000, $500000, $E60000, $0, $780000, $780000, $780000, $0, $0, $0, $0, $0 };
+data vq: local i32[16] = { $640000, $3C0000, $0, $0, $A40000, $3C0000, $0, $0, $A40000, $7C0000, $0, $0, $640000, $7C0000, $0, $0 };
+gpu fn s_tri(k: u32) -> u32 {
+    if k == 0 {
+        tri(fb, 320, 240, 16, vs, $F800);
+    } else {
+        tri(fb, 320, 240, 16, vm, $F800);
+    }
+    blit_wait();
+    return 0;
+}
+gpu fn s_quad() -> u32 {
+    quad(fb, 320, 240, 16, vq, $F800);
+    blit_wait();
+    return 0;
+}
+test s_tri(0) passes 16;   // 50 pixels
+test s_tri(1) passes 8;   // 1800 pixels
+test s_quad() passes 8;   // 64 x 64

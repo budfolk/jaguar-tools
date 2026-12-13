@@ -1,0 +1,415 @@
+// Built-in polygons for Tom: tri, quad, flat, Gouraud and affine texture, over blit_span, blit_gouraud and
+// blit_tex. jagcc adds this file by itself when a program calls tri*/quad* and does not define them.
+// Vertices: 4 longwords each (x, y, a, b), 16.16 screen coordinates; a = intensity (Gouraud, 0 .. 255) or u
+// (texture), b = v (texture). A row or pixel is filled when its centre (+0.5) lies inside (top-left rule): two
+// polygons with a common edge neither overlap nor leave a gap. Clipping: x to 0 .. width-1, y to 0 .. height-1.
+//
+// One shared engine walks the edges (poly_begin, poly_next, poly_row: real calls without further calls, one copy in
+// Tom's RAM, fxdiv stays inside them). poly_row fills several rows at once into poly_o; every call of tri/quad inlines
+// only a short loop that starts one blit per row, and the last blit of a batch runs while poly_row computes the next.
+
+// engine state: [0] row, [1] last row, [2] corners, [3] kind, [4] width, [5] height, [6] index A, [7] index B;
+// edge A at [8..14], edge B at [16..22]: x, dx, a, da, b, db, end row; [27] 1 = poly_row stopped for new edges
+data poly_s: local i32[28];
+// vertices (copied by poly_begin), 4 longwords each
+data poly_v: local i32[16];
+// up to 8 spans (flat) or 4 (shaded) for the blits, 8 longwords each: [0] x, [1] y, [2] pixels, [3] a, [4] da, [5] b, [6] db
+//@flat
+data poly_o: local i32[64];
+//@end
+//@shade
+data poly_o: local i32[32];
+//@end
+
+// edge from corner p to corner q (q lower) into poly_s[slot ..], values at the centre of `row`
+gpu fn poly_edge(e: *local i32, p: *local i32, q: *local i32, row: i32, kind: i32) {
+    let yp = p[1];
+    let h = q[1] - yp;
+    e[6] = (q[1] + $7FFF) >> 16;
+    let pre = (row << 16) + $8000 - yp;
+    var dx: i32 = 0;
+    var da: i32 = 0;
+    var db: i32 = 0;
+    var t: i32 = pre;
+    if h - $10000 >= 0 {
+        dx = fxdiv(q[0] - p[0], h);
+        //@shade
+        if kind != 0 {
+            da = fxdiv(q[2] - p[2], h);
+        }
+        //@end
+        //@tex
+        if kind == 2 {
+            db = fxdiv(q[3] - p[3], h);
+        }
+        //@end
+    } else {
+        // less than one row high: at most one row, no step; values at the fraction t of the edge
+        t = 0;
+        if 0 - h < 0 {
+            t = fxdiv(pre, h);
+        }
+        dx = q[0] - p[0];
+        //@shade
+        da = q[2] - p[2];
+        //@end
+        //@tex
+        db = q[3] - p[3];
+        //@end
+    }
+    e[0] = p[0] + fxmul(dx, t);
+    //@shade
+    if kind != 0 {
+        e[2] = p[2] + fxmul(da, t);
+    }
+    //@end
+    //@tex
+    if kind == 2 {
+        e[4] = p[3] + fxmul(db, t);
+    }
+    //@end
+    if h - $10000 < 0 {
+        dx = 0;
+        da = 0;
+        db = 0;
+    }
+    e[1] = dx;
+    e[3] = da;
+    e[5] = db;
+}
+
+// form = corners | kind << 8 (kind 0 flat, 1 Gouraud, 2 texture)
+gpu call fn poly_begin(v: *local i32, form: u32, width: i32, height: i32) {
+    let n = form & 15;
+    var i: u32 = 0;
+    while i < (n << 2) {
+        poly_v[i] = v[i];
+        i += 1;
+    }
+    var top: u32 = 0;
+    var bot: u32 = 0;
+    var k: u32 = 4;
+    while k < (n << 2) {
+        if poly_v[k + 1] - poly_v[top + 1] < 0 {
+            top = k;
+        }
+        if poly_v[bot + 1] - poly_v[k + 1] < 0 {
+            bot = k;
+        }
+        k += 4;
+    }
+    var row: i32 = (poly_v[top + 1] + $7FFF) >> 16;
+    var last: i32 = (poly_v[bot + 1] + $7FFF) >> 16;
+    if row < 0 {
+        row = 0;
+    }
+    if height - last < 0 {
+        last = height;
+    }
+    poly_s[0] = row;
+    poly_s[1] = last;
+    poly_s[2] = n;
+    poly_s[3] = (form >> 8) & 15;
+    poly_s[4] = width;
+    poly_s[5] = height;
+    poly_s[6] = top >> 2;
+    poly_s[7] = top >> 2;
+    poly_s[14] = row;
+    poly_s[22] = row;
+    poly_s[27] = 0;
+}
+
+// new edges for the current row where an edge has ended: edge A runs forward through the corners, edge B backward;
+// both start at the top corner
+gpu call fn poly_next() {
+    poly_s[27] = 0;
+    var side: u32 = 0;
+    while side < 2 {
+        let st: *local i32 = poly_s;
+        let row = st[0];
+        var e: *local i32 = poly_s;
+        e += 32 + (side << 5);
+        if row - e[6] >= 0 {
+            let i = st[6 + side];
+            var j: i32 = i + 1 - (side << 1);
+            if j == st[2] {
+                j = 0;
+            }
+            if j < 0 {
+                j = st[2] - 1;
+            }
+            st[6 + side] = j;
+            var p: *local i32 = poly_v;
+            p += i << 4;
+            var q: *local i32 = poly_v;
+            q += j << 4;
+            poly_edge(e, p, q, row, st[3]);
+        } else {
+            side += 1;
+        }
+    }
+}
+
+// up to 8 spans into poly_o (flat 7 rows, shaded 3; the last may be split in two for Gouraud), result their number. Stops early
+// when a row needs a new edge (poly_s[27] = 1, the caller runs poly_next) or the polygon is done (result 0 and
+// poly_s[27] = 0). No calls, the walk of x in registers.
+gpu call fn poly_row() -> u32 {
+    let st: *local i32 = poly_s;
+    var o: *local i32 = poly_o;
+    var k: u32 = 0;
+    var row: i32 = st[0];
+    var stop: i32 = st[1];
+    if st[14] - stop < 0 {
+        stop = st[14];
+    }
+    if st[22] - stop < 0 {
+        stop = st[22];
+    }
+    var xa: i32 = st[8];
+    let dxa = st[9];
+    var xb: i32 = st[16];
+    let dxb = st[17];
+    let wd = st[4];
+    //@flat
+    while row - stop < 0 && k < 7 {
+    //@end
+    //@shade
+    while row - stop < 0 && k < 3 {
+    //@end
+        var lx: i32 = xa;
+        var rx: i32 = xb;
+        //@shade
+        var l: u32 = 32;
+        //@end
+        if rx - lx < 0 {
+            lx = xb;
+            rx = xa;
+            //@shade
+            l = 64;
+            //@end
+        }
+        var xl: i32 = (lx + $7FFF) >> 16;
+        var xr: i32 = (rx + $7FFF) >> 16;
+        if xl < 0 {
+            xl = 0;
+        }
+        if wd - xr < 0 {
+            xr = wd;
+        }
+        xa += dxa;
+        xb += dxb;
+        if xl - xr < 0 {
+            o[0] = xl;
+            o[1] = row;
+            o[2] = xr - xl;
+            //@shade
+            // start values and slopes across the row from the left edge, then both edges one row on
+            var le: *local i32 = poly_s;
+            le += l;
+            var re: *local i32 = poly_s;
+            re += 96 - l;
+            let w = rx - lx;
+            let pre = (xl << 16) + $8000 - lx;
+            var da: i32 = 0;
+            var db: i32 = 0;
+            if w - $10000 >= 0 {
+                da = fxdiv(re[2] - le[2], w);
+                //@tex
+                db = fxdiv(re[4] - le[4], w);
+                //@end
+            }
+            // start values below 0 count as 0 (the blitter's lanes and A1_PIXEL are unsigned), Gouraud at most 255.x
+            var a0: i32 = le[2] + fxmul(da, pre);
+            if a0 < 0 {
+                a0 = 0;
+            }
+            o[3] = a0;
+            o[4] = da;
+            //@tex
+            var b0: i32 = le[4] + fxmul(db, pre);
+            if b0 < 0 {
+                b0 = 0;
+            }
+            o[5] = b0;
+            o[6] = db;
+            //@end
+            //@gouraud
+            if st[3] == 1 {
+                if $FFFFFF - a0 < 0 {
+                    a0 = $FFFFFF;
+                    o[3] = a0;
+                }
+                // blit_gouraud starts its four lanes at the phrase of x: lane 0 = a - (x & 3) * da. Below 0 or above
+                // 255.x a lane saturates for the whole row (blitter). Then the row goes in two blits: up
+                // to the next phrase, and the rest from a phrase on (the next span).
+                let n = xr - xl;
+                let off = xl & 3;
+                if off != 0 && n + off - 4 > 0 {
+                    var base: i32 = a0 - da;
+                    if off != 1 {
+                        base -= da;
+                    }
+                    if off == 3 {
+                        base -= da;
+                    }
+                    if base < 0 || $FFFFFF - base < 0 {
+                        let head = 4 - off;
+                        var ra: i32 = a0 + da;
+                        if head != 1 {
+                            ra += da;
+                        }
+                        if head == 3 {
+                            ra += da;
+                        }
+                        if ra < 0 {
+                            ra = 0;
+                        }
+                        o[2] = head;
+                        o[8] = xl + head;
+                        o[9] = row;
+                        o[10] = n - head;
+                        o[11] = ra;
+                        o[12] = da;
+                        o += 32;
+                        k += 1;
+                    }
+                }
+            }
+            //@end
+            //@end
+            o += 32;
+            k += 1;
+        }
+        //@shade
+        st[10] += st[11];
+        st[18] += st[19];
+        //@end
+        //@tex
+        st[12] += st[13];
+        st[20] += st[21];
+        //@end
+        row += 1;
+    }
+    st[0] = row;
+    st[8] = xa;
+    st[16] = xb;
+    if row - st[1] < 0 && row - stop >= 0 {
+        st[27] = 1;
+    }
+    return k;
+}
+
+gpu fn tri(image: *dram u32, width: i32, height: i32, depth: u32, v: *local i32, colour: u32) {
+    poly_begin(v, 3, width, height);
+    while 1 == 1 {
+        let k = poly_row();
+        if k == 0 && poly_s[27] == 0 {
+            break;
+        }
+        var o: *local i32 = poly_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_span(image, width, depth, o[0], o[1], o[2], colour);
+            o += 32;
+            i += 1;
+        }
+        if poly_s[27] != 0 {
+            poly_next();
+        }
+    }
+}
+gpu fn quad(image: *dram u32, width: i32, height: i32, depth: u32, v: *local i32, colour: u32) {
+    poly_begin(v, 4, width, height);
+    while 1 == 1 {
+        let k = poly_row();
+        if k == 0 && poly_s[27] == 0 {
+            break;
+        }
+        var o: *local i32 = poly_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_span(image, width, depth, o[0], o[1], o[2], colour);
+            o += 32;
+            i += 1;
+        }
+        if poly_s[27] != 0 {
+            poly_next();
+        }
+    }
+}
+gpu fn tri_gouraud(image: *dram u32, width: i32, height: i32, v: *local i32, colour: u32) {
+    poly_begin(v, $103, width, height);
+    while 1 == 1 {
+        let k = poly_row();
+        if k == 0 && poly_s[27] == 0 {
+            break;
+        }
+        var o: *local i32 = poly_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_gouraud(image, width, o[0], o[1], o[2], colour, o[3], o[4]);
+            o += 32;
+            i += 1;
+        }
+        if poly_s[27] != 0 {
+            poly_next();
+        }
+    }
+}
+gpu fn quad_gouraud(image: *dram u32, width: i32, height: i32, v: *local i32, colour: u32) {
+    poly_begin(v, $104, width, height);
+    while 1 == 1 {
+        let k = poly_row();
+        if k == 0 && poly_s[27] == 0 {
+            break;
+        }
+        var o: *local i32 = poly_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_gouraud(image, width, o[0], o[1], o[2], colour, o[3], o[4]);
+            o += 32;
+            i += 1;
+        }
+        if poly_s[27] != 0 {
+            poly_next();
+        }
+    }
+}
+gpu fn tri_tex(image: *dram u32, width: i32, height: i32, depth: u32, v: *local i32, tex: *dram u32, twidth: u32) {
+    poly_begin(v, $203, width, height);
+    while 1 == 1 {
+        let k = poly_row();
+        if k == 0 && poly_s[27] == 0 {
+            break;
+        }
+        var o: *local i32 = poly_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_tex(image, width, depth, o[0], o[1], o[2], tex, twidth, o[3], o[5], o[4], o[6]);
+            o += 32;
+            i += 1;
+        }
+        if poly_s[27] != 0 {
+            poly_next();
+        }
+    }
+}
+gpu fn quad_tex(image: *dram u32, width: i32, height: i32, depth: u32, v: *local i32, tex: *dram u32, twidth: u32) {
+    poly_begin(v, $204, width, height);
+    while 1 == 1 {
+        let k = poly_row();
+        if k == 0 && poly_s[27] == 0 {
+            break;
+        }
+        var o: *local i32 = poly_o;
+        var i: u32 = 0;
+        while i < k {
+            blit_tex(image, width, depth, o[0], o[1], o[2], tex, twidth, o[3], o[5], o[4], o[6]);
+            o += 32;
+            i += 1;
+        }
+        if poly_s[27] != 0 {
+            poly_next();
+        }
+    }
+}

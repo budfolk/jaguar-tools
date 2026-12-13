@@ -1,0 +1,17 @@
+// cycles per polygon (gouraud), 320 x 240 x 16 bit, one call with blit_wait at the end; sizes in
+// docs/language-details.md. Measured in jagcc's simulator and in jagrun.
+data fb: dram u32[38400];
+data vm: local i32[16] = { $640000, $3C0000, $140000, $0, $A00000, $500000, $E60000, $0, $780000, $780000, $780000, $0, $0, $0, $0, $0 };
+data vq: local i32[16] = { $640000, $3C0000, $280000, $0, $A40000, $3C0000, $E80000, $0, $A40000, $7C0000, $E80000, $0, $640000, $7C0000, $280000, $0 };
+gpu fn s_tri() -> u32 {
+    tri_gouraud(fb, 320, 240, vm, $5500);
+    blit_wait();
+    return 0;
+}
+gpu fn s_quad() -> u32 {
+    quad_gouraud(fb, 320, 240, vq, $5500);
+    blit_wait();
+    return 0;
+}
+test s_tri() passes 8;   // 1800 pixels
+test s_quad() passes 8;   // 64 x 64

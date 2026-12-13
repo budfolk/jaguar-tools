@@ -1830,6 +1830,55 @@ void blit_g7_values() {
     }
 }
 
+// built-in polygons: 33 image checksums from an independent model, a name clash, and an own tri instead of the library
+void poly_values() {
+    for (const auto& [file, want] :
+         {std::pair<const char*, int>{"poly_flat_tri.jc", 4}, {"poly_flat_tri2.jc", 3}, {"poly_flat_quad.jc", 4},
+          {"poly_gouraud_tri.jc", 4}, {"poly_gouraud_tri2.jc", 3}, {"poly_gouraud_quad.jc", 4},
+          {"poly_tex_tri.jc", 4}, {"poly_tex_tri2.jc", 3}, {"poly_tex_quad.jc", 4}}) {
+        std::ifstream in(std::string(JC_TESTS) + "/" + file);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        try {
+            Unit u = parse(file, ss.str());
+            const std::vector<Compiled> fs = compile_auto(u, {});
+            Harness h = make_harness(u, fs, Cpu::Gpu);
+            int n = 0;
+            for (const Pred& pr : h.preds) {
+                if (!pr.has_expect) continue;
+                ++n;
+                CHECK(pr.r0_first == pr.expect, "%s %s: %08X instead of %08X", file, pr.text.c_str(), pr.r0_first,
+                      pr.expect);
+                for (const auto& hw : pr.first.hw) CHECK(false, "%s %s: hardware error %s", file, pr.text.c_str(), hw.c_str());
+            }
+            CHECK(n == want, "%s: %d tests instead of %d", file, n, want);
+        } catch (const CompileError& e) {
+            CHECK(false, "%s: %s", file, e.what());
+        }
+    }
+    const char* clash =
+        "data fb: dram u32[1024];\ndata vl: local i32[16];\ndata poly_s: local u32[4];\n"
+        "gpu fn f() -> u32 {\n    tri(fb, 64, 32, 16, vl, 1);\n    return 0;\n}\n";
+    try {
+        Unit u = parse("clash.jc", clash);
+        CHECK(false, "poly: data poly_s next to tri not reported");
+    } catch (const CompileError& e) {
+        CHECK(std::string(e.what()).find("built-in polygons") != std::string::npos, "poly: wrong error %s", e.what());
+    }
+    const char* own =
+        "gpu fn tri(a: u32) -> u32 {\n    return a + 1;\n}\ngpu fn f() -> u32 {\n    return tri(4);\n}\n"
+        "test f() == 5;\n";
+    try {
+        Unit u = parse("own.jc", own);
+        bool lib = false;
+        for (const Func& g : u.funcs) lib |= g.name.rfind("poly_", 0) == 0;
+        for (const Func& g : u.lib) lib |= g.name.rfind("poly_", 0) == 0;
+        CHECK(!lib, "poly: own tri pulled in the library");
+    } catch (const CompileError& e) {
+        CHECK(false, "poly: own tri: %s", e.what());
+    }
+}
+
 // Jerry: report 300 external loads in a row without a reader; with a cmpq on the destination not
 void jerry_load_chain() {
     for (int reader = 0; reader < 2; ++reader) {
@@ -2714,6 +2763,7 @@ int main() {
     call_values();
     overlay_values();
     blit_g7_values();
+    poly_values();
     jerry_load_chain();
     bank_calls();
     struct_values();

@@ -1,0 +1,11 @@
+// cycles per polygon (texture), 320 x 240 x 16 bit, quad, one call with blit_wait at the end; sizes in
+// docs/language-details.md. Measured in jagcc's simulator and in jagrun.
+data fb: dram u32[38400];
+data tx: dram u32[2048];
+data vq: local i32[16] = { $640000, $3C0000, $8000, $8000, $A40000, $3C0000, $3F8000, $8000, $A40000, $7C0000, $3F8000, $3F8000, $640000, $7C0000, $8000, $3F8000 };
+gpu fn s_quad() -> u32 {
+    quad_tex(fb, 320, 240, 16, vq, tx, 64);
+    blit_wait();
+    return 0;
+}
+test s_quad() passes 4;   // 64 x 64

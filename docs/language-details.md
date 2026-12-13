@@ -73,12 +73,15 @@ blitter width such as 64, 256, 320; positions in pixels):
   second pixel before E153). The same holds for the `key` of blit_sprite. Unlike this, `blit_fill` takes a whole
   long word: two 16-bit pixels (`$F800F800`).
 - `blit_gouraud(image, width, x, y, n, color, i, di)`: 16-bit CRY, upper byte from `color`, intensity i (16.16) rises
-  by di per pixel and saturates at 0 and 255.
+  by di per pixel and saturates at 0 and 255. The blitter computes four lanes from the phrase of x: lane 0 starts at
+  i - (x & 3) * di. A lane start below 0 or above 255.x saturates that lane for the whole line (every fourth pixel
+  wrong); with x not on a phrase and a steep di, split the line at the next phrase (the polygons do that).
 - `blit_zspan(image, width, x, y, n, color, i, di, z, dz)`: like blit_gouraud with a Z buffer (16 bits, z and dz
   16.16); pixel and Z phrases alternate in the image (PITCH2, ZOFFS1), a more distant point is left unchanged
   (ZMODEGT).
 - `blit_tex(image, width, depth, x, y, n, tex, twidth, u, v, du, dv)`: affine texture line in pixel mode, u/v and
   du/dv in 16.16; texture in DRAM, cartridge or Jerry's RAM (11.20 / 8.16 / 9.19 cycles per pixel).
+  Negative du and dv work.
 - `blit_sprite(image, width, depth, x, y, src, swidth, sx, sy, n[, key])`: copy of one line from a source image (8, 16,
   32 bits, same position within the phrase as the destination); with a key, pixels equal to the key are left unchanged
   (DCOMPEN with DSTEN, 1.68 / 3.33 cycles per pixel at 8 / 16 bits).
@@ -451,6 +454,56 @@ Work for Jerry (start/finish, cost of Tom's main per call or per frame pass):
 jagrun: 11444 cycles for main (prediction 11409, -0.3 %), result right. On the console (tests/s68_*.jc):
 divisions in local RAM, Tom only 21640, with Jerry 11146 cycles (prediction 20838 / 11223); both summing a DRAM table
 27596 / 21179 (prediction 22845 / 18034: the model is 17 % low for Tom's DRAM loop, jagrun within 0.6 %).
+
+## Polygons: `tri`, `quad` and their shaded and textured forms
+
+jagcc adds `lib/jc/poly.jc` (built into jagcc) by itself when a program calls `tri`, `quad`, `tri_gouraud`,
+`quad_gouraud`, `tri_tex` or `quad_tex` without defining them, and only the parts for the kinds it uses (flat,
+Gouraud, texture). Corners: four longwords each in local data (x, y, a, b in 16.16; a = intensity or u, b = v).
+
+How it works: poly_begin copies the corners, finds the top and bottom corner and clips the rows to the image;
+poly_next sets up the left and right edge (start x, slope per row, for shaded kinds a and b per row) whenever an edge
+ends; poly_row walks up to 7 rows (flat) or 3 rows (shaded) with x in registers and writes one span per row into
+poly_o: x and the row rounded by the top-left rule (first pixel whose centre +0.5 is inside), clipped to 0 .. width,
+for shaded kinds the start value and the step across the row (one fxdiv per value and row, start values below 0
+count as 0, Gouraud above 255.x as 255.x). These three are `call fn`s: one copy in Tom's RAM for all call sites. At
+the call site only a short loop remains that starts one blit per span, so the last blit of a batch runs while
+poly_row computes the next one. Gouraud rows whose lane start would saturate (see blit_gouraud) go in two blits.
+
+Cost per polygon (one call with blit_wait, 320 x 240 x 16 bits, tests/poly_speed_*.jc):
+
+| Polygon | Simulator | jagrun | Pure blits (simulator) |
+|---|---:|---:|---:|
+| flat triangle, 50 pixels (10 rows) | 3709 | 3593 | |
+| flat triangle, 1800 pixels (59 rows) | 12510 | 12172 | 3912 (59 spans of 30) |
+| flat quad 64 x 64 | 13126 | 12721 | |
+| Gouraud triangle, 1800 pixels | 34995 | 33200 | |
+| Gouraud quad 64 x 64 | 35150 | 33224 | |
+| textured triangle, 1800 pixels | 45498 | 43373 | |
+| textured quad 64 x 64 | 66848 | 64668 | |
+
+The fixed part per polygon is about 1500 cycles (corners, three or four edge setups), each row with pixels about 145
+cycles of Tom's work next to the blit (flat). Shaded rows add two fxdiv and two fxmul. The simulator predicts 3 to 6 %
+more than jagrun for these lines (blitter in pixel mode; still to be measured on a console).
+
+Code in Tom's RAM (bytes): poly_begin 366; poly_next 412 / 546 / 682 and poly_row 316 / 858 / 760 (flat / Gouraud /
+texture); data poly_s 112, poly_v 64, poly_o 256 (flat) or 128. Every call site of tri/quad adds its loop (300 to 450
+bytes); call a polygon function once in a loop (as in examples/cube.jc), not once per face.
+
+Checked against an independent model of the same rules in Python: tests/poly_{flat,gouraud,tex}_*.jc hold (seven triangles and four quads per kind: both windings, fractional corners,
+clipped on all sides, flat top, thin, smaller than a pixel); all 33 image checksums are right in jagcc's simulator and
+in jagrun.
+
+## A 3D example: `examples/cube.jc`
+
+A cube of six textured quads turns in a double-buffered 320 x 240 screen: Tom rotates the eight corners with a sine
+table, projects them (fxdiv per corner), drops the faces that look away (sign of the screen cross product) and fills
+the others with `quad_tex`. turn and draw are `gpu overlay fn` so that the polygon engine fits next to them in
+Tom's 4 KB (4008 of 4048 bytes used). Per field: 233 000 to 295 000 cycles in jagrun (prediction within 3.3 %), about
+55 to 69 % of the 60 Hz field.
+
+    python tools/jcbuild.py examples/cube.jc
+    jagrun examples/build/cube.cof --frames 120 --shot-every 60 cube
 
 ## A whole game: `examples/starfall.jc`
 

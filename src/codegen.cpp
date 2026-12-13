@@ -1544,8 +1544,10 @@ private:
             put(A1_FLAGS, konst(tfl | 3u << 16));  // XADDINC
             put(A1_CLIP, konst(0));
             // u, v, du, dv 16.16: whole parts to A1_PIXEL/A1_INC (y on top), fractions to A1_FPIXEL/A1_FINC
+            // mask the x part to 16 bits: a negative du (i32, sharq) would otherwise set every bit of the y part through
+            // the OR (texture walked backwards: wrong rows, reads outside the texture)
             auto whole = [&](const Val& uu, const Val& vv) {
-                return binop("|", binop("&", vv, konst(0xFFFF0000u)), binop(">>", uu, konst(16)));
+                return binop("|", binop("&", vv, konst(0xFFFF0000u)), binop("&", binop(">>", uu, konst(16)), konst(0xFFFF)));
             };
             auto frac = [&](const Val& uu, const Val& vv) {
                 return binop("|", binop("<<", vv, konst(16)), binop("&", uu, konst(0xFFFF)));

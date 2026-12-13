@@ -2262,6 +2262,53 @@ std::string sprite_lib(const Screen& sc) {
 }
 }  // namespace
 
+// tri/quad (flat, Gouraud, texture) written in jc, lib/jc/poly.jc, built into jagcc (CMakeLists)
+const char* poly_lib() {
+    return
+#include "jc_poly.inc"
+        ;
+}
+
+// sections `//@gouraud`, `//@tex`, `//@shade` (either of both), `//@flat` (neither) up to `//@end`, also nested: only
+// what the program calls goes into the engine (Tom's RAM)
+std::string poly_cut(const std::string& src, bool gouraud, bool tex) {
+    std::istringstream in(src);
+    std::string l, out;
+    std::vector<bool> keep{true};
+    while (std::getline(in, l)) {
+        const size_t b = l.find_first_not_of(" \t");
+        const std::string s = b == std::string::npos ? "" : l.substr(b);
+        if (s.rfind("//@", 0) == 0) {
+            const std::string tag = s.substr(3);
+            if (tag == "end") {
+                if (keep.size() > 1) keep.pop_back();
+            } else {
+                keep.push_back(keep.back() && (tag == "gouraud" ? gouraud
+                                                : tag == "tex"   ? tex
+                                                : tag == "flat"  ? !gouraud && !tex
+                                                                 : gouraud || tex));
+            }
+            out += "\n";
+            continue;
+        }
+        out += (keep.back() ? l : std::string()) + "\n";
+    }
+    return out;
+}
+
+// a call NAME( in the text (the whole identifier, not part of a longer one), comments not excluded
+bool calls_name(const std::string& text, const std::string& name) {
+    for (size_t i = text.find(name); i != std::string::npos; i = text.find(name, i + 1)) {
+        auto idc = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+        if (i > 0 && idc(text[i - 1])) continue;
+        size_t j = i + name.size();
+        if (j < text.size() && idc(text[j])) continue;
+        while (j < text.size() && (text[j] == ' ' || text[j] == '\t')) ++j;
+        if (j < text.size() && text[j] == '(') return true;
+    }
+    return false;
+}
+
 Unit parse(const std::string& file, const std::string& text, const HotMap& hot) {
     Unit u;
     u.file = file;
@@ -2328,6 +2375,46 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
             if (!j.tom) u.jobs.push_back(j.name);
             if (j.auto_) u.job_auto.push_back(j.name);
             u.job_all.push_back(j.name);
+        }
+    }
+    {
+        // polygons: only when the program calls them and does not define them itself. tri/quad and their loops are
+        // inlined (width and depth stay numbers for the blitter spans); the shared engine is made of real calls, so
+        // that fxdiv (DIVCTRL) never meets `/` and `%` of the calling function.
+        bool want = false, gouraud = false, tex = false;
+        for (const char* n : {"tri", "quad", "tri_gouraud", "quad_gouraud", "tri_tex", "quad_tex"}) {
+            bool own = false;
+            for (const Func& g : u.funcs) own |= g.name == n;
+            const bool c = !own && calls_name(text, n);
+            want |= c;
+            gouraud |= c && std::string(n).find("gouraud") != std::string::npos;
+            tex |= c && std::string(n).find("tex") != std::string::npos;
+        }
+        if (want) {
+            std::vector<Tok> ts = lex(poly_cut(poly_lib(), gouraud, tex));
+            for (Tok& t : ts) t.line = 0;
+            Unit lib;
+            Parser q(std::move(ts), HotMap{});
+            q.unit(lib);
+            for (const Func& f : lib.funcs)
+                for (const Func& g : u.funcs)
+                    if (g.name == f.name) throw CompileError(g.line, g.name + " is a name of the built-in polygons (tri, quad)");
+            for (const Rec& r : lib.recs)
+                for (const Rec& s : u.recs)
+                    if (s.name == r.name) throw CompileError(0, r.name + " is a name of the built-in polygons (tri, quad)");
+            for (Rec& r : lib.recs) u.recs.push_back(std::move(r));
+            for (const Data& d : lib.data)
+                for (const Data& e : u.data)
+                    if (e.name == d.name) throw CompileError(e.line, e.name + " is a name of the built-in polygons (tri, quad)");
+            for (Data& d : lib.data) u.data.push_back(std::move(d));
+            for (Func& f : lib.funcs) {
+                if (f.call) {
+                    f.line = f.end_line = 1;
+                    u.funcs.push_back(std::move(f));
+                } else {
+                    u.lib.push_back(std::move(f));
+                }
+            }
         }
     }
     if (!u.sounds.empty() || !u.jobs.empty()) {
