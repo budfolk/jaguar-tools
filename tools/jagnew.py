@@ -2,6 +2,7 @@
 becomes a cartridge image with one command each.
 
 Usage: python tools/jagnew.py NAME [--lang jc|c] [--dir PARENT]
+       python tools/jagnew.py --import FOLDER [options]   an existing Makefile/rmac/rln/gcc project, see jagimport.py
 
   NAME        folder of the new project (created; must not exist yet)
   --lang jc   the whole game in jc on Tom (game.jc); default
@@ -250,6 +251,11 @@ def blip(path):
 
 
 def main():
+    if "--import" in sys.argv[1:]:  # existing project: tools/jagimport.py
+        import jagimport
+        i = sys.argv.index("--import")
+        sys.argv = [sys.argv[0]] + sys.argv[i + 1:i + 2] + sys.argv[1:i] + sys.argv[i + 2:]
+        sys.exit(jagimport.main())
     ap = argparse.ArgumentParser(description="New Jaguar game project")
     ap.add_argument("name")
     ap.add_argument("--lang", choices=["jc", "c"], default="jc")

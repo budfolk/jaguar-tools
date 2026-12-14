@@ -40,6 +40,10 @@ python tools/jagnew.py mygame
 
 The walk-through is [docs/first-game.md](docs/first-game.md), the language is in [docs/language.md](docs/language.md).
 
+An existing project with a Makefile or build script (rmac, rln, an m68k gcc) moves over with
+`python tools/jagnew.py --import FOLDER`: the same build with these tools, a byte comparison with the old tools and a
+report ([docs/import.md](docs/import.md)).
+
 ## Working with an AI agent
 
 Coding agents (Claude Code, Cursor, Copilot and others) can read everything about the Jaguar and these tools at

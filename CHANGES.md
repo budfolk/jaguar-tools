@@ -2,6 +2,13 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261214-0750
+
+- New: `jagnew.py --import FOLDER` moves an existing project with a Makefile or build script (rmac, rln, an m68k gcc) to these tools without rewriting it. It writes `jagbuild.py`, compares every output byte by byte with the old tools and writes a report.
+- The import report lists floating point in C (fixed-point hint, or gcc for that file), known hardware bugs, GPU/DSP code larger than the local RAM, and the 68000 functions that cost the most time as candidates for jc.
+- jagasm: `clr` on an address register now gives the same bytes as rmac (`suba An,An`) instead of an invalid instruction.
+- Docs: `docs/import.md`; two test projects for the import.
+
 ## 20261214-0041
 
 - jc: `text()`, `num()` and `hex()` draw with a built-in 6 x 8 font; string literals `"..."` in jc programs.

@@ -117,6 +117,8 @@ known one: `game.jc:12: unknown name PAD_LFT`, `    did you mean PAD_LEFT?`.
 | Command | What it does |
 |---|---|
 | `python tools/jagnew.py NAME [--lang jc\|c]` | a new game project with a picture, sprites, joypad and sound, `build.bat run\|cart\|test` ([first-game.md](first-game.md)) |
+| `python tools/jagnew.py --import FOLDER` | an existing project (Makefile or build script with rmac, rln, gcc) built with the Jaguar tools: `jagbuild.py`, byte comparison with the old tools, report `IMPORT.md` ([import.md](import.md)) |
+| `python tools/importcheck.py [--ref DIR] [--gcc GCC]` | checks the import on `examples/import` |
 | `python tools/jcbuild.py GAME.jc [--run [N]] [--cart]` | builds a jc program into a `.cof` (and a `.j64`), runs it in jagrun |
 | `python tools/cbuild.py MAIN.c [MORE.c MORE.s GFX.jc] [--run [N]] [--cart]` | builds a C program for the 68000, with one jc source for Tom and Jerry ([program-build.md](program-build.md)) |
 | `python tools/cofcart.py PROGRAM.cof [-o OUT.j64]` | cartridge image with a signed boot block from any `.cof` |

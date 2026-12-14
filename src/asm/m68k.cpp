@@ -462,6 +462,8 @@ bool Assembler::m68k(const std::string& mn, const std::string& size, Cur& c) {
     EA d = parse_ea(A, c);
     need_end();
     if (mn == "clr" && sz == 2 && d.mode == 0 && opt_on(A, 7)) { emit16(0x7000 | (d.reg << 9)); return true; }  // o7
+    // there is no clr on an address register; rmac writes suba.w/.l An,An
+    if (mn == "clr" && d.mode == 1 && sz != 0) { emit16((sz == 2 ? 0x91C8 : 0x90C8) | (d.reg << 9) | d.reg); return true; }
     uint16_t b = mn == "clr" ? 0x4200 : mn == "neg" ? 0x4400 : mn == "negx" ? 0x4000 : mn == "not" ? 0x4600 : 0x4A00;
     emit16(b | (sz << 6) | eabits(d));
     emit_ext(A, d, sz);
