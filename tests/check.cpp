@@ -1929,6 +1929,34 @@ void text_values() {
         } catch (const CompileError&) {
         }
     }
+    // layers: after the screen, whole phrases, at most 62 slots; sorted and screen_buffer
+    for (const char* bad : {"layer far: 512 x 240;\nscreen s: 320 x 240 rgb16;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\nlayer far: 510 x 240;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16 sprites 60;\nlayer far: 512 x 240;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\ntilemap t: tiles 12 x 16 depth 8;\ngpu fn main() -> u32 { return 0; }\n"}) {
+        try {
+            Unit u = parse("bad.jc", bad);
+            CHECK(false, "layer error not reported: %s", bad);
+        } catch (const CompileError&) {
+        }
+    }
+    try {
+        Unit u = parse("l.jc", "screen s: 320 x 240 rgb16 sprites 4 sorted;\nlayer far: 512 x 240 depth 8;\n"
+                               "tilemap near: tiles 16 x 16 trans;\ndata img: dram u32[30720];\ndata m: dram u32[8];\n"
+                               "gpu fn main() -> u32 {\n    screen_buffer(0);\n    far_show(img, 0 - 5, 3);\n"
+                               "    near_show(m, 4, 4, img, 100, 20);\n    sprite(3, img, 16, 16, 10, 10);\n    sprite_sort();\n"
+                               "    near_off();\n    return 0;\n}\n");
+        std::vector<Compiled> fs = compile_auto(u, {});
+        int calls = 0;
+        for (const Func& f : u.funcs) calls += f.call;
+        bool spr = false;
+        for (const Data& d : u.data) spr |= d.name == "s_spr" && d.count == 4 * (4 + 8);
+        CHECK(calls == 5 && spr && u.screens[0].slots() == 12, "layers: %d call functions, slots %d", calls, u.screens[0].slots());
+        const Build b = make_build(u, fs, {}, "l.jc");
+        CHECK(b.olist != 0 && b.asm_text.find("scr_ord") == std::string::npos && b.asm_text.find("s_ord+4,a3") != std::string::npos, "layers: build");
+    } catch (const CompileError& e) {
+        CHECK(false, "layers: %s", e.what());
+    }
     // music player: 1 to 16 music voices and at most `voices`; the commands exist only with `music`
     for (const char* bad : {"sound s: 22050 voices 2 music 3;\ngpu fn main() -> u32 { return 0; }\n",
                             "sound s: 22050 voices 2 music 0;\ngpu fn main() -> u32 { return 0; }\n",
@@ -2242,8 +2270,8 @@ gpu fn main() -> u32 { sprite(0, img, 16, 16, 10, 10); return 0; }
             CHECK(hs.preds[1].r0_first == c.want, "sprite %s: $%X, expected $%X", c.call, hs.preds[1].r0_first, c.want);
         }
         const Unit u = parse("s.jc", src);
-        // sprite, sprite_off, sprite_clut and palette (inlined, compiled only when called)
-        CHECK(u.lib.size() == 4 && u.funcs.size() == 4, "sprite: %zu library functions", u.lib.size());
+        // sprite, sprite_off, plus sprite_clut, palette and screen_buffer (inlined, compiled only when called)
+        CHECK(u.lib.size() == 5 && u.funcs.size() == 4, "sprite: %zu library functions", u.lib.size());
         std::vector<Compiled> fs;
         for (const Func& f : u.funcs) fs.push_back(compile_func(u, f, {}));
         const Build b = make_build(u, fs, {}, "s.jc");

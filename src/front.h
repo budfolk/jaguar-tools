@@ -153,10 +153,29 @@ struct Screen {
     bool dbl = false;
     int sprites = 0;   // number of OP sprites above the frame buffer (NAME_spr, sprite(), sprite_off())
     bool scaled = false;  // `sprites N scaled`: 32-byte slots (scaled bitmap: 3 phrases, 32-byte alignment)
+    bool sorted = false;  // `sprites N sorted`: the VBL puts the sprites into the list in the order of NAME_ord
+    int layers = 0;       // background layers (layer, tilemap), four slots each before the sprites
     int line = 0;
     uint32_t slot() const { return scaled ? 32u : 16u; }
-    uint32_t list_bytes() const { return slot() * uint32_t(sprites + 2); }   // per list: image, sprites, STOP
+    int slots() const { return sprites + 4 * layers; }   // slots in NAME_spr: layer pieces, then sprites
+    uint32_t list_bytes() const { return slot() * uint32_t(slots() + 2); }   // per list: image, slots, STOP
     uint32_t buf_longs() const { return uint32_t(w) * uint32_t(h) / 2; }
+};
+
+// Background layer through the OP. `layer NAME: W x H [depth D] [trans];` an image W x H that wraps in x and y (up
+// to four objects); `tilemap NAME: tiles TW x TH [depth D] [trans];` a ring buffer of tiles that are redrawn from a
+// map while scrolling. Drawn in the order of declaration above the frame buffer.
+struct Layer {
+    std::string name;
+    bool tiles = false;
+    int w = 0, h = 0;      // image (layer) or tile (tilemap) in pixels
+    int bits = 16;
+    bool trans = false;
+    int index = 0;         // number of the layer, slots 4 * index .. 4 * index + 3
+    int bw = 0, bh = 0;    // tilemap: ring buffer in pixels
+    int line = 0;
+    int dc() const { return bits == 16 ? 4 : bits == 8 ? 3 : bits == 4 ? 2 : bits == 2 ? 1 : 0; }
+    int ppp() const { return 64 / bits; }   // pixels per phrase
 };
 
 // `sound NAME: RATE voices N [block B];` mixer on Jerry (I2S interrupt, double buffer in Jerry's RAM)
@@ -194,6 +213,7 @@ struct Unit {
     std::vector<Data> data;
     std::vector<Test> tests;
     std::vector<Screen> screens;
+    std::vector<Layer> layers;
     std::vector<Sound> sounds;
     bool dsp_forever = false;  // dsp_main from the compiler (mixes, jobs, no end), the start does not wait for Jerry
     std::vector<std::string> jobs;  // functions that Tom has Jerry compute with start/finish

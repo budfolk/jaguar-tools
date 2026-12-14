@@ -570,6 +570,8 @@ FrameLocal choose_frame_locals(const Unit& u0, ParseFn reparse, CompileFn compil
     std::vector<const Data*> cands;
     std::set<std::string> video;
     for (const Screen& sc : u0.screens) video.insert({sc.name, sc.name + "_ctl", sc.name + "_spr"});
+    for (const Screen& sc : u0.screens) video.insert({sc.name + "_ord", sc.name + "_key"});
+    for (const Layer& l : u0.layers) video.insert({l.name + "_buf", l.name + "_st"});
     for (const Data& d : u0.data) {
         if (d.space != Space::Dram || video.count(d.name) || d.count > 512) continue;
         bool esc = false;

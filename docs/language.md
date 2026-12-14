@@ -110,6 +110,7 @@ screen scr: 320 x 240 rgb16;               // one buffer
 screen scr: 320 x 240 rgb16 double;        // two buffers: draw one while the other is shown
 screen scr: 320 x 240 rgb16 sprites 8;     // with 1 to 62 sprites on top
 screen scr: 320 x 240 rgb16 sprites 8 scaled;   // 1 to 30 sprites that can also be scaled
+screen scr: 320 x 240 rgb16 sprites 8 sorted;   // drawn in the order of their feet: sprite_sort()
 ```
 
 - `scr` is the frame buffer in main memory (16 bits per pixel; `rgb16`: red bits 15..11, blue 10..6, green 5..0;
@@ -131,6 +132,11 @@ screen scr: 320 x 240 rgb16 sprites 8 scaled;   // 1 to 30 sprites that can also
   off. A scaled sprite needs at least 2 lines; its last line shows once even when enlarged (the Object Processor
   ends an object there): leave it empty.
 - Cost on Tom: about 200 cycles per `sprite` call (jagrun), 250 scaled. Example: `examples/sprite_kinds.jc`.
+- Scrolling: `layer far: 512 x 240 depth 8;` (an image larger than the screen) and `tilemap near: tiles 16 x 16
+  trans;` (a tile map from `tools/jagmap.py`) after the screen add background layers behind the sprites;
+  `far_show(image, x, y)`, `near_show(map, mw, mh, tiles, x, y)` scroll them. `sprites N sorted` with
+  `sprite_sort()` puts lower sprites in front; `screen_buffer(0)` hides the frame buffer (a game section after a
+  title). Example: `examples/scroll.jc`; details in language-details.md.
 - `pad(0)`, `pad(1)`: the buttons held on joypad 1 and 2 as bits: `PAD_UP`, `PAD_DOWN`, `PAD_LEFT`, `PAD_RIGHT`,
   `PAD_A`, `PAD_B`, `PAD_C`, `PAD_OPTION`, `PAD_PAUSE`, `PAD_0` to `PAD_9`, `PAD_STAR`, `PAD_HASH`.
 

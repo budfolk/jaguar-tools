@@ -2,6 +2,13 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261214-1104
+
+- Scrolling background layers: `layer` shows an image larger than the screen that wraps in x and y; `tilemap` keeps a ring buffer and redraws only the tile columns and rows that scroll into view. Two layers give parallax.
+- `sprites N sorted` with `sprite_sort()` draws lower sprites in front; `screen_buffer(0)` hides the frame buffer for a game section after a title screen.
+- The build report and `--advise` show each layer's Object Processor time per line and the blitter cost of a new tile column and row.
+- New tools: `jagmap.py` cuts a level picture into tiles and a map; `scrollcheck.py` checks the scroll example pixel by pixel against a model. New example `scroll.jc`.
+
 ## 20261214-0858
 
 - New: music player on Jerry next to the sound effect voices: `sound NAME: RATE voices N music M;` and `music_play`, `music_stop`, `music_tempo`, `music_volume`, `music_loop`, `music_playing` from jc.

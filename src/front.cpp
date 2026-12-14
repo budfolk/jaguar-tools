@@ -183,12 +183,14 @@ public:
                 screen(u);
             } else if (is("sound")) {
                 sound(u);
+            } else if (is("layer") || is("tilemap")) {
+                layer(u);
             } else if (is("struct")) {
                 u.recs.push_back(rec());
             } else if (is("const")) {
                 konst();
             } else {
-                err("expected gpu fn, dsp fn, data, struct, const, screen, sound or test");
+                err("expected gpu fn, dsp fn, data, struct, const, screen, layer, tilemap, sound or test");
             }
         }
         for (const auto& [n, _] : hot_)
@@ -723,6 +725,93 @@ private:
         t_.insert(t_.begin() + long(p_), ts.begin(), ts.end());
     }
 
+    // `layer NAME: W x H [depth D] [trans];` and `tilemap NAME: tiles TW x TH [depth D] [trans];` after the screen.
+    // Every layer takes four slots in NAME_spr before the sprites (pieces when it wraps in x and y).
+    void layer(Unit& u) {
+        Layer l;
+        l.line = peek().line;
+        l.tiles = accept("tilemap");
+        if (!l.tiles) expect("layer");
+        if (u.screens.empty()) err("a layer needs a screen (declared before it)");
+        Screen& sc = u.screens[0];
+        l.name = ident();
+        expect(":");
+        if (l.tiles) expect("tiles");
+        if (peek().k != Tok::Num) err(l.tiles ? "tile width expected" : "width expected");
+        l.w = int(next().v);
+        expect("x");
+        if (peek().k != Tok::Num) err(l.tiles ? "tile height expected" : "height expected");
+        l.h = int(next().v);
+        for (;;) {
+            if (accept("depth")) {
+                if (peek().k != Tok::Num) err("depth: 16, 8, 4, 2 or 1 bits expected");
+                l.bits = int(next().v);
+                if (l.bits != 16 && l.bits != 8 && l.bits != 4 && l.bits != 2 && l.bits != 1) err("depth: 16, 8, 4, 2 or 1 bits");
+            } else if (accept("trans")) {
+                l.trans = true;
+            } else {
+                break;
+            }
+        }
+        expect(";");
+        const int ppp = l.ppp();
+        if (l.w < ppp || l.w % ppp) err((l.tiles ? "tilemap: tile width" : "layer: width") + std::string(" must be a multiple of ") +
+                                        std::to_string(ppp) + " pixels at " + std::to_string(l.bits) + " bits (one phrase)");
+        if (l.h < 1) err("height must be at least 1");
+        if (l.tiles) {
+            // ring: one tile more than the screen in each direction (at most ceil(W / TW) + 1 are visible)
+            const int nx = (sc.w + l.w - 1) / l.w + 1, ny = (sc.h + l.h - 1) / l.h + 1;
+            l.bw = nx * l.w;
+            l.bh = ny * l.h;
+            if (l.w > 256 || l.h > 256) err("tilemap: tiles up to 256 x 256 pixels");
+        } else {
+            l.bw = l.w;
+            l.bh = l.h;
+        }
+        // DWIDTH has 10 bits (phrases per image line)
+        if (l.bw / ppp > 1023) err("layer: at most 1023 phrases per line (" + std::to_string(1023 * ppp) + " pixels at " +
+                                   std::to_string(l.bits) + " bits)");
+        if (l.bh > 65535) err("layer: height up to 65535 lines");
+        for (const Layer& o : u.layers)
+            if (o.name == l.name) err("layer " + l.name + " declared twice");
+        l.index = int(u.layers.size());
+        sc.layers += 1;
+        const int lim = sc.scaled ? 30 : 62;
+        if (sc.slots() > lim)
+            err("screen: sprites + 4 per layer must not exceed " + std::to_string(lim) + " (both object lists share 2 KB)");
+        // grow NAME_spr (or create it when the screen has no sprites)
+        const std::string spn = sc.name + "_spr";
+        bool found = false;
+        for (Data& d : u.data)
+            if (d.name == spn) d.count = int(sc.slot() / 4) * sc.slots(), found = true;
+        if (!found) {
+            Data sp;
+            sp.name = spn;
+            sp.elem.k = Type::U32;
+            sp.space = Space::Dram;
+            sp.count = int(sc.slot() / 4) * sc.slots();
+            sp.line = sc.line;
+            u.data.push_back(std::move(sp));
+        }
+        if (l.tiles) {
+            Data b;
+            b.name = l.name + "_buf";
+            b.elem.k = Type::U32;
+            b.space = Space::Dram;
+            b.count = l.bw * l.bh * l.bits / 32;
+            b.line = l.line;
+            u.data.push_back(std::move(b));
+            Data s;
+            s.name = l.name + "_st";
+            s.elem.k = Type::U32;
+            s.space = Space::Dram;
+            s.count = 4;
+            s.line = l.line;
+            u.data.push_back(std::move(s));
+        }
+        u.layers.push_back(l);
+    }
+
     void screen(Unit& u) {
         Screen sc;
         sc.line = peek().line;
@@ -743,7 +832,11 @@ private:
             // Both lists must lie in one 2 KB block (the VBL switches only one word of the head): 2 x 16 x (N + 2) <= 2048
             if (peek().k != Tok::Num) err("sprites: count expected");
             sc.sprites = int(next().v);
-            sc.scaled = accept("scaled");
+            for (;;) {
+                if (accept("scaled")) sc.scaled = true;
+                else if (accept("sorted")) sc.sorted = true;
+                else break;
+            }
             if (sc.sprites < 1 || sc.sprites > (sc.scaled ? 30 : 62)) err(sc.scaled ? "sprites: 1 to 30 with scaled" : "sprites: 1 to 62");
         }
         expect(";");
@@ -2398,11 +2491,171 @@ std::string job_lib(const std::vector<JobSig>& js) {
     return t;
 }
 
+// Layers. layer_put puts an image W x H that wraps in x and y as up to four OP objects into the slots s..s+3: top left
+// from (x mod W, y mod H), to its right from column 0, below from line 0. DATA must lie on a phrase: the left piece
+// starts at the phrase before x and stands x mod (pixels per phrase) left of the screen (negative XPOS, the OP cuts
+// it; XPOS is 12 bits with sign). A piece of height 0 is off.
+std::string layer_lib(const Screen& sc, const std::vector<Layer>& ls) {
+    const std::string S = sc.name + "_spr", W = std::to_string(sc.w), H = std::to_string(sc.h);
+    const std::string SH = sc.scaled ? "5" : "4";
+    std::string t;
+    t += "gpu fn layer_piece(s: u32, a: u32, iw: u32, w3: u32, fl: u32, x: i32, y: i32, h: i32) {\n"
+         "    var q: *dram u32 = " + S + ";\n"
+         "    q += s << " + SH + ";\n"
+         "    if h <= 0 {\n"
+         "        q[1] = 0;\n"
+         "    } else {\n"
+         "        q[0] = a << 8;\n"
+         "        q[2] = (iw >> 4) | fl;\n"
+         "        q[3] = (iw << 28) | w3 | (x & $FFF);\n"
+         "        q[1] = (h << 14) | (y << 4);\n"
+         "    }\n"
+         "}\n";
+    t += "gpu fn layer_put(s: u32, img: u32, w: i32, h: i32, dc: u32, fl: u32, x: i32, y: i32) {\n"
+         "    var xx: i32 = x;\n"
+         "    var yy: i32 = y;\n"
+         "    while xx < 0 { xx += w; }\n"
+         "    while yy < 0 { yy += h; }\n"
+         "    let ux: u32 = xx;\n"
+         "    let uy: u32 = yy;\n"
+         "    let uw: u32 = w;\n"
+         "    let uh: u32 = h;\n"
+         "    let x0: i32 = ux % uw;\n"
+         "    let y0: i32 = uy % uh;\n"
+         "    let lp = 6 - dc;\n"
+         "    let ph = x0 & ((1 << lp) - 1);\n"
+         "    var w1: i32 = w - x0;\n"
+         "    if w1 > " + W + " { w1 = " + W + "; }\n"
+         "    let w2 = " + W + " - w1;\n"
+         "    var h1: i32 = h - y0;\n"
+         "    if h1 > " + H + " { h1 = " + H + "; }\n"
+         "    let h2 = " + H + " - h1;\n"
+         "    let iw1 = (w1 + ph + (1 << lp) - 1) >> lp;\n"
+         "    let iw2 = (w2 + (1 << lp) - 1) >> lp;\n"
+         "    let w3 = ((w >> lp) << 18) | $8000 | (dc << 12);\n"
+         "    let rowb = (w << dc) >> 3;\n"
+         "    let top = img + mul16(y0, rowb);\n"
+         "    let left = ((x0 - ph) << dc) >> 3;\n"
+         "    var hr: i32 = h1;\n"
+         "    var hb: i32 = h2;\n"
+         "    if w2 <= 0 { hr = 0; hb = 0; }\n"
+         "    layer_piece(s, top + left, iw1, w3, fl, 0 - ph, 0, h1);\n"
+         "    layer_piece(s + 1, top, iw2, w3, fl, w1, 0, hr);\n"
+         "    layer_piece(s + 2, img + left, iw1, w3, fl, 0 - ph, h1, h2);\n"
+         "    layer_piece(s + 3, img, iw2, w3, fl, w1, h1, hb);\n"
+         "}\n";
+    t += "gpu fn layer_hide(s: u32) {\n"
+         "    var q: *dram u32 = " + S + ";\n"
+         "    q += s << " + SH + ";\n"
+         "    for k in 0..4 { q[(k << " + std::to_string(sc.scaled ? 3 : 2) + ") + 1] = 0; }\n"
+         "}\n";
+    for (const Layer& l : ls) {
+        const std::string N = l.name, s = std::to_string(4 * l.index), dc = std::to_string(l.dc()),
+                          fl = l.trans ? "$8000" : "0", BW = std::to_string(l.bw), BH = std::to_string(l.bh);
+        if (!l.tiles) {
+            t += "gpu fn " + N + "_show(img: *dram u32, x: i32, y: i32) {\n"
+                 "    let a: u32 = img;\n"
+                 "    layer_put(" + s + ", a, " + BW + ", " + BH + ", " + dc + ", " + fl + ", x, y);\n"
+                 "}\n";
+        } else {
+            // ring buffer of NX x NY tiles; world tile (tx, ty) lies at (tx mod NX, ty mod NY). NAME_st: [0] valid,
+            // [1] tx, [2] ty of the top left tile in the buffer. The map: two tile numbers per longword, the first high.
+            const int nx = l.bw / l.w, ny = l.bh / l.h;
+            const std::string NX = std::to_string(nx), NY = std::to_string(ny), TW = std::to_string(l.w),
+                              TH = std::to_string(l.h), TB = std::to_string(l.w * l.h * l.bits / 8),
+                              TL = std::to_string(l.w * l.bits / 32), TRB = std::to_string(l.w * l.bits / 8),
+                              BRB = std::to_string(l.bw * l.bits / 8), RB = std::to_string(l.h * l.bw * l.bits / 8);
+            t += "gpu fn " + N + "_tile(map: *dram u32, mw: u32, mh: u32, tiles: u32, tx: u32, ty: u32) {\n"
+                 "    let mx = tx % mw;\n"
+                 "    let my = ty % mh;\n"
+                 "    let k = mul16(my, mw) + mx;\n"
+                 "    let n = (map[k >> 1] >> (16 - ((k & 1) << 4))) & $FFFF;\n"
+                 "    var src: *dram u32 = tiles + mul16(n, " + TB + ");\n"
+                 "    var dst: *dram u32 = " + N + "_buf;\n"
+                 "    dst += mul16(ty % " + NY + ", " + RB + ") + mul16(tx % " + NX + ", " + TRB + ");\n"
+                 "    for r in 0.." + TH + " {\n"
+                 "        blit_copy(dst, src, " + TL + ");\n"
+                 "        dst += " + BRB + ";\n"
+                 "        src += " + TRB + ";\n"
+                 "    }\n"
+                 "}\n";
+            // a row (hor 1) or column (hor 0) of tiles from (tx, ty) on
+            t += "gpu fn " + N + "_strip(map: *dram u32, mw: u32, mh: u32, tl: u32, tx: u32, ty: u32, hor: u32) {\n"
+                 "    var x = tx;\n"
+                 "    var y = ty;\n"
+                 "    var n: u32 = " + NY + ";\n"
+                 "    if hor != 0 { n = " + NX + "; }\n"
+                 "    for k in 0..n {\n"
+                 "        " + N + "_tile(map, mw, mh, tl, x, y);\n"
+                 "        if hor != 0 { x += 1; } else { y += 1; }\n"
+                 "    }\n"
+                 "}\n";
+            t += "gpu fn " + N + "_show(map: *dram u32, mw: u32, mh: u32, tiles: *dram u32, x: i32, y: i32) {\n"
+                 "    var xx: i32 = x;\n"
+                 "    var yy: i32 = y;\n"
+                 "    if xx < 0 { xx = 0; }\n"
+                 "    if yy < 0 { yy = 0; }\n"
+                 "    let ux: u32 = xx;\n"
+                 "    let uy: u32 = yy;\n"
+                 "    let tx = ux / " + TW + ";\n"
+                 "    let ty = uy / " + TH + ";\n"
+                 "    let tl: u32 = tiles;\n"
+                 "    let st: *dram u32 = " + N + "_st;\n"
+                 "    var cx = st[1];\n"
+                 "    var cy = st[2];\n"
+                 "    if st[0] == 0 || tx >= cx + " + NX + " || cx >= tx + " + NX + " || ty >= cy + " + NY + " || cy >= ty + " + NY + " {\n"
+                 "        for j in 0.." + NY + " { " + N + "_strip(map, mw, mh, tl, tx, ty + j, 1); }\n"
+                 "        cx = tx;\n"
+                 "        cy = ty;\n"
+                 "        st[0] = 1;\n"
+                 "    }\n"
+                 "    while cx < tx {\n"
+                 "        " + N + "_strip(map, mw, mh, tl, cx + " + NX + ", cy, 0);\n"
+                 "        cx += 1;\n"
+                 "    }\n"
+                 "    while cx > tx {\n"
+                 "        cx -= 1;\n"
+                 "        " + N + "_strip(map, mw, mh, tl, cx, cy, 0);\n"
+                 "    }\n"
+                 "    while cy < ty {\n"
+                 "        " + N + "_strip(map, mw, mh, tl, cx, cy + " + NY + ", 1);\n"
+                 "        cy += 1;\n"
+                 "    }\n"
+                 "    while cy > ty {\n"
+                 "        cy -= 1;\n"
+                 "        " + N + "_strip(map, mw, mh, tl, cx, cy, 1);\n"
+                 "    }\n"
+                 "    st[1] = cx;\n"
+                 "    st[2] = cy;\n"
+                 "    let b: u32 = " + N + "_buf;\n"
+                 "    blit_wait();\n"
+                 "    layer_put(" + s + ", b, " + BW + ", " + BH + ", " + dc + ", " + fl + ", xx, yy);\n"
+                 "}\n";
+            t += "gpu fn " + N + "_reset() {\n    " + N + "_st[0] = 0;\n}\n";
+        }
+        t += "gpu fn " + N + "_off() {\n    layer_hide(" + s + ");\n}\n";
+    }
+    return t;
+}
+
 std::string sprite_lib(const Screen& sc) {
     const std::string S = sc.name + "_spr", W = std::to_string(sc.w), H = std::to_string(sc.h);
     const std::string SH = sc.scaled ? "5" : "4";
+    // sprites behind the layer pieces; without layers the same text as before (measured programs stay the same)
+    const std::string QI = sc.layers ? "(i + " + std::to_string(4 * sc.layers) + ")" : "i";
+    const std::string KEY = sc.sorted ? "    " + sc.name + "_key[i] = y + h;\n" : "";
+    // show or hide the frame buffer (NAME_ctl[3] bit 0, the VBL then sets HEIGHT 0)
+    std::string t = "gpu fn screen_buffer(on: u32) {\n    " + sc.name + "_ctl[3] = (on & 1) ^ 1;\n}\n";
+    if (!sc.sprites) {
+        t += "gpu fn palette(colours: *dram u32, first: u32, n: u32) {\n"
+             "    var c: *local u32 = $F00400 + ((first >> 1) << 2);\n"
+             "    for k in 0..(n >> 1) {\n"
+             "        c[k] = (colours[k << 1] << 16) | (colours[(k << 1) + 1] & $FFFF);\n"
+             "    }\n"
+             "}\n";
+        return t;
+    }
     // sprite() as before (16 bits) while the screen is not `scaled`: measured programs stay the same
-    std::string t;
     if (!sc.scaled)
         t += "gpu fn sprite(i: u32, img: *dram u32, w: i32, h: i32, x: i32, y: i32) {\n"
              "    var hh: i32 = h; var yy: i32 = y; var p: *dram u32 = img;\n"
@@ -2414,7 +2667,7 @@ std::string sprite_lib(const Screen& sc) {
              "    if hh < 0 { hh = 0; }\n"
              "    let a: u32 = p;\n"
              "    var q: *dram u32 = " + S + ";\n"
-             "    q += i << 4;\n"
+             "    q += " + QI + " << 4;\n" + KEY +
              "    q[0] = a << 8;\n"
              "    q[2] = (pw >> 4) | $8000;\n"
              "    q[3] = (pw << 28) | (pw << 18) | $C000 | (x & $FFF);\n"
@@ -2432,7 +2685,7 @@ std::string sprite_lib(const Screen& sc) {
          "    var hh: i32 = h; var yy: i32 = y; var p: *dram u32 = img;\n"
          "    let pw = ((w << dc) + 63) >> 6;\n"
          "    var q: *dram u32 = " + S + ";\n"
-         "    q += i << " + SH + ";\n"
+         "    q += " + QI + " << " + SH + ";\n" + KEY +
          "    var ty: u32 = 0;\n";
     if (sc.scaled)
         // scaled bitmap (TYPE 1): per display line REMAINDER - 1.0, while negative + VSCALE and one source line on;
@@ -2476,15 +2729,49 @@ std::string sprite_lib(const Screen& sc) {
          "}\n"
          "gpu fn sprite_off(i: u32) {\n"
          "    var q: *dram u32 = " + S + ";\n"
-         "    q += i << " + SH + ";\n"
+         "    q += " + QI + " << " + SH + ";\n"
          "    q[1] = 0;\n"
          "}\n";
     if (sc.scaled)
         t += "gpu fn sprite_scale(i: u32, sx: u32, sy: u32) {\n"
              "    var q: *dram u32 = " + S + ";\n"
-             "    q += i << 5;\n"
+             "    q += " + QI + " << 5;\n"
              "    q[6] = ((sy & 255) << 8) | (sx & 255);\n"
              "}\n";
+    if (sc.sorted) {
+        // sorting by y. NAME_ord: [0] the valid half, then two tables with the byte offset of the template for each
+        // slot of the list. sprite_sort writes the free half (layers first, fixed, then the sprites by their feet y + h,
+        // ascending and stable: lower = more in front) and only then switches.
+        const int L = 4 * sc.layers, N = sc.sprites, T = sc.slots();
+        const std::string SL = std::to_string(sc.scaled ? 5 : 4);
+        t += "gpu fn sprite_sort() {\n"
+             "    let o: *dram u32 = " + sc.name + "_ord;\n"
+             "    let half = o[0] ^ 1;\n"
+             "    var b: u32 = 1;\n"
+             "    if half != 0 { b = " + std::to_string(1 + T) + "; }\n"
+             "    for i in 0.." + std::to_string(N) + " {\n"
+             "        let kk: i32 = " + sc.name + "_key[i];\n"
+             "        var j: u32 = i;\n"
+             "        var go: u32 = 1;\n"
+             "        while go != 0 {\n"
+             "            go = 0;\n"
+             "            if j > 0 {\n"
+             "                if " + sc.name + "_kv[j - 1] > kk {\n"
+             "                    " + sc.name + "_kv[j] = " + sc.name + "_kv[j - 1];\n"
+             "                    " + sc.name + "_ix[j] = " + sc.name + "_ix[j - 1];\n"
+             "                    j -= 1;\n"
+             "                    go = 1;\n"
+             "                }\n"
+             "            }\n"
+             "        }\n"
+             "        " + sc.name + "_kv[j] = kk;\n"
+             "        " + sc.name + "_ix[j] = i;\n"
+             "    }\n"
+             "    for k in 0.." + std::to_string(N) + " { o[b + " + std::to_string(L) + " + k] = (" + sc.name + "_ix[k] + " +
+             std::to_string(L) + ") << " + SL + "; }\n"
+             "    o[0] = half;\n"
+             "}\n";
+    }
     // CLUT (Tom $F00400, 256 entries of 16 bits); a longword writes two entries, the first in the high half
     t += "gpu fn palette(colours: *dram u32, first: u32, n: u32) {\n"
          "    var c: *local u32 = $F00400 + ((first >> 1) << 2);\n"
@@ -2627,10 +2914,21 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         u.lines.push_back("frame: start of a pass (reads the field counter)");
         u.lines.push_back("frame: wait for the next field");
     }
-    if (!u.screens.empty() && u.screens[0].sprites) {
+    if (!u.screens.empty() && u.screens[0].slots()) {
         // sprite() and sprite_off() in jc itself, tailored to the dimensions of the screen
         const Screen& sc = u.screens[0];
-        std::vector<Tok> ts = lex(sprite_lib(sc));
+        std::string extra;   // tables for sorting (start value: the slots in order)
+        if (sc.sorted) {
+            const int T = sc.slots();
+            extra += "data " + sc.name + "_ord: dram u32[" + std::to_string(1 + 2 * T) + "] = { 0";
+            for (int h = 0; h < 2; ++h)
+                for (int k = 0; k < T; ++k) extra += ", " + std::to_string(k * int(sc.slot()));
+            extra += " };\n";
+            extra += "data " + sc.name + "_key: dram i32[" + std::to_string(sc.sprites) + "];\n";
+            extra += "data " + sc.name + "_kv: local i32[" + std::to_string(sc.sprites) + "];\n";
+            extra += "data " + sc.name + "_ix: local u32[" + std::to_string(sc.sprites) + "];\n";
+        }
+        std::vector<Tok> ts = lex(extra + sprite_lib(sc) + (u.layers.empty() ? std::string() : layer_lib(sc, u.layers)));
         for (Tok& t : ts) t.line = 0;  // counts towards the calling line (report, frame budget)
         Unit lib;
         Parser q(std::move(ts), HotMap{});
@@ -2643,9 +2941,19 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         const bool put = sc.scaled || calls_name(code, "sprite_clut");
         if (!sc.scaled && calls_name(code, "sprite_scale"))
             throw CompileError(0, "sprite_scale needs a screen with `sprites N scaled`");
+        // large layer functions as real calls, only when the program needs them
+        std::set<std::string> calls;
+        if (calls_name(code, "sprite_sort")) calls.insert("sprite_sort");
+        for (const Layer& l : u.layers)
+            if (calls_name(code, l.name + "_show")) {
+                calls.insert("layer_put");
+                calls.insert("layer_piece");
+                if (l.tiles) calls.insert(l.name + "_show"), calls.insert(l.name + "_strip");
+            }
+        for (Data& d : lib.data) u.data.push_back(std::move(d));
         for (Func& f : lib.funcs) {
-            if (f.name == "sprite_put") {
-                if (!put) continue;
+            if (f.name == "sprite_put" || calls.count(f.name)) {
+                if (f.name == "sprite_put" && !put) continue;
                 f.call = true;
                 f.line = f.end_line = 1;
                 u.funcs.push_back(std::move(f));

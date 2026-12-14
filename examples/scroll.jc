@@ -1,0 +1,113 @@
+// Scrolling example: a title section on the frame buffer, then a game section with two layers for parallax and
+// sprites sorted by their feet. The far layer (512 x 240, 8 bits through the colour table) shows hills Jerry draws at
+// the start, the near layer is a tile map cut from examples/scroll_level.png by tools/jagmap.py:
+// python tools/jagmap.py examples/scroll_level.png --name level -o examples/scroll_data.jc
+import "scroll_data.jc";
+
+screen scr: 320 x 240 rgb16 sprites 6 sorted;
+layer far: 512 x 240 depth 8;            // drawn first: hills, wraps around every 512 pixels
+tilemap near: tiles 16 x 16 trans;       // in front of it: the level, pixel 0 shows the hills
+
+data hills: dram u32[30720];             // 512 x 240 pixels of 8 bits
+data far_pal: dram u32[16] = { 0, $3E1F, $45DF, $4D9F, $555F, $5D1F, $64DF, $6C9F, 0,
+                               $6210, $5A0E, $520C, $4A0A, $4208, $3A06, $3204 };
+data critter: dram u32[256];             // two 16 x 16 sprites, 16 bits per pixel
+data cx: dram i32[6] = { 40, 52, 120, 130, 210, 222 };
+
+const PASSES = 240;                      // the game section moves for this many passes, then stays
+
+// hill height over x, repeats every 512 pixels like the layer (Jerry draws the hills at the start)
+dsp fn hill(x: i32) -> i32 {
+    return 100 + (abs((x & 255) - 128) >> 1) + (abs((x & 63) - 32) >> 2);
+}
+
+dsp fn far_pixel(x: i32, y: i32) -> u32 {
+    let h = hill(x);
+    if y > h {
+        var c: i32 = 9 + (y - h) / 24;
+        if c > 15 { c = 15; }
+        return c;
+    }
+    return 1 + y / 40;
+}
+
+dsp fn draw_hills() {
+    var p: *dram u32 = hills;
+    for y in 0..240 {
+        for q in 0..128 {
+            let x = q << 2;
+            p[0] = (far_pixel(x, y) << 24) | (far_pixel(x + 1, y) << 16) | (far_pixel(x + 2, y) << 8) | far_pixel(x + 3, y);
+            p += 4;                      // pointers count bytes
+        }
+    }
+}
+
+// round critters: red (sprite image 0) and blue (image 1), a dark eye (Jerry draws them at the start)
+dsp fn draw_critters() {
+    for k in 0..2 {
+        var c: u32 = $F8C0;
+        if k == 1 { c = $17C8; }
+        for y in 0..16 {
+            for x in 0..16 {
+                let dx: i32 = x - 7;
+                let dy: i32 = y - 8;
+                var v: u32 = 0;
+                if imul16(dx, dx) + imul16(dy, dy) < 50 { v = c; }
+                if x >= 9 && x <= 10 && y >= 5 && y <= 6 { v = 1; }
+                let i = (k << 8) + (y << 4) + x;
+                if (x & 1) == 0 {
+                    critter[i >> 1] = v << 16;
+                } else {
+                    critter[i >> 1] |= v;
+                }
+            }
+        }
+    }
+}
+
+gpu fn place(n: u32) {
+    for k in 0..6 {
+        let ph: i32 = (n << 1) + mul16(k, 37);
+        let y: i32 = 120 + (abs((ph & 63) - 32) >> 1) - (k & 1) * 6;   // neighbours overlap
+        sprite(k, critter + ((k & 1) << 9), 16, 16, cx[k], y);
+    }
+    sprite_sort();
+}
+
+// the title section shows only the frame buffer: colour bands (a title picture or text() would go here)
+gpu fn title() {
+    palette(far_pal, 0, 16);
+    var p: *dram u32 = scr;
+    for k in 0..8 {
+        blit_fill(p, 4800, far_pal[8 + k] * $10001);   // 30 lines of 320 pixels
+        p += 19200;                                     // pointers count bytes
+    }
+}
+
+gpu fn main() -> u32 {
+    start draw_hills();                  // Jerry draws the hills and the critters while Tom shows the title
+    title();
+    finish draw_hills();
+    start draw_critters();
+    finish draw_critters();
+    var t: u32 = 0;
+    var n: u32 = 0;
+    frame {
+        if t < 30 {
+            t += 1;                       // the title stays for 30 pictures
+            if t == 30 {
+                screen_buffer(0);         // game section: hide the frame buffer, show the layers and the sprites
+            }
+        } else {
+            var cam: i32 = n * 3;                     // right, then back to the left
+            if n >= 160 { cam = 480 - ((n - 160) << 1); }
+            let cy: i32 = abs(((n >> 3) & 31) - 16);  // down and up again
+            far_show(hills, (cam >> 1) + 300, 0);     // half as fast: parallax (wraps every 512 pixels)
+            near_show(level_map, level_mw, level_mh, level_tiles, cam, cy);
+            place(n);
+            n += 1;
+            if n == PASSES { break; }
+        }
+    }
+    return n;
+}

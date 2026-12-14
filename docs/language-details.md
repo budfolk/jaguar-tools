@@ -616,7 +616,62 @@ The simulator lies 5 to 7 % above jagrun here (eight stores into the list in DRA
 The Object Processor report (`--advise`) counts scaled sprites as 12 cycles plus 0.72 per pixel (the larger of
 source and shown pixels): the measured 77 / 77 / 58 sprites per line at 8 source pixels and scale 0.5 / 1 / 2 and
 58 / 37 at 16 pixels, 8 bits, scale 1 / 2 (measured on a console) lie within 6 % of it; 1 to 8-bit sprites 9.5 plus 0.5 per
-pixel. Not done yet: sorting by y (the list order is the sprite number: a higher i is in front).
+pixel. The list order is the sprite number (a higher i is in front) unless the screen sorts by y (next section).
+
+## Scrolling: `layer`, `tilemap`, sorted sprites, sections
+
+```
+screen scr: 320 x 240 rgb16 sprites 6 sorted;   // sprites drawn in the order of their feet (y + h)
+layer far: 512 x 240 depth 8;                   // an image larger than the screen, wraps in x and y
+tilemap near: tiles 16 x 16 trans;              // a tile map, redrawn into a ring buffer while it scrolls
+
+far_show(image, x, y);                          // show the layer with its pixel (x, y) at the top left of the screen
+near_show(map, mw, mh, tiles, x, y);            // the same for a tile map (tools/jagmap.py writes map and tiles)
+far_off();  near_off();  near_reset();          // hide; draw the whole tile window again at the next near_show
+sprite_sort();                                  // once per frame after the sprite() calls (sorted screens)
+screen_buffer(0);  screen_buffer(1);            // hide or show the frame buffer (sections: title, game)
+```
+
+Layers are Object Processor bitmaps between the frame buffer and the sprites, in the order they are declared (the
+first is furthest back). Two layers moving at different speeds give parallax. `depth` is 16 (default), 8, 4, 2 or 1
+bits; below 16 bits the pixel is an index into the colour table (`palette`). `trans` makes pixel 0 transparent so
+the layer behind shows through (free for the Object Processor, measured).
+
+- `layer NAME: W x H` takes any image of W x H pixels (W whole phrases: a multiple of 4 pixels at 16 bits, 8 at 8
+  bits ...; at most 1023 phrases per line) from main memory. `NAME_show(image, x, y)` shows it from pixel (x, y)
+  on; x and y wrap around (also negative values), so a 512-pixel image repeats endlessly. Where the screen crosses
+  the right or bottom edge of the image the layer needs a second object beside or below the first: every layer
+  has four object slots (left/right, top/bottom). The left object starts at the phrase before x and stands up to
+  one phrase left of the screen (negative XPOS, the Object Processor cuts it).
+- `tilemap NAME: tiles TW x TH` keeps a ring buffer NAME_buf of one tile more than the screen in each direction
+  (336 x 256 pixels for 320 x 240 and 16 x 16 tiles) and shows it as a layer. `NAME_show(map, mw, mh, tiles, x,
+  y)`: map is mw x mh tile numbers (16 bits, two per longword, the first in the high half), tiles the tile images one
+  after the other; x, y from 0 on, the map repeats. The first call draws the whole window; after that only the
+  columns and rows that come into view are drawn (blit_copy per tile line, the blitter runs while Tom goes on), so
+  scrolling by up to a tile per frame costs one column and one row. Jumping further than the window redraws all.
+- `screen ... sprites N sorted`: `sprite_sort()` orders the sprites by their feet, y + h of the last `sprite` call
+  (stable: equal feet keep the sprite numbers' order); lower on the screen is in front, as in a top-down game. It
+  writes the order into the free half of a double table and switches only at the end, so the VBL never sees half a
+  sort; the VBL takes the slots in that order (about 24 68000 cycles more per slot).
+- Sections: one screen per program, but `screen_buffer(0)` hides the frame buffer (the VBL sets its HEIGHT to 0, so
+  the Object Processor skips it: 250 cycles per line less at 320 pixels) and `NAME_off()` hides a layer; a title
+  section can show the frame buffer alone and the game section the layers and sprites (examples/scroll.jc).
+- Up to 62 slots per screen (both lists share 2 KB): the sprites plus 4 per layer; 30 with `scaled`.
+
+The build report (and `--advise`) lists every layer's time per display line with the measured Object Processor costs
+(measured: 9.5 cycles per object, 0.75 per pixel at 16 bits, 0.5 at 8 bits and below, at most 5 per object
+walked over): `examples/scroll.jc` frame buffer 249.5, far layer (8 bits) 197.0 where it wraps, tile map (16 bits)
+275.0, together 721.5 of about 1610 cycles (45 %), 477.0 (30 %) with the frame buffer hidden. It also gives the
+blitter's price of a new tile column and row (measured: 37 + 3.31 cycles per pixel and line at 16 bits). Layers
+read from main memory: from the cartridge a phrase costs the Object Processor about 20 cycles instead of 3
+(measured), a whole layer would not fit into a line.
+
+`tools/jagmap.py LEVEL.png --tile 16x16 [--format clut8] --name level -o level.jc` cuts a large picture of a level
+into tiles, merges equal tiles and writes `level_tiles`, `level_map`, `level_mw`, `level_mh` (and `level_pal` for 8
+bits). `tools/scrollcheck.py` builds `examples/scroll.jc` and compares two jagrun pictures pixel by pixel with its own
+model: the title (frame buffer) and the last game picture after scrolling right and back, down and up (ring buffer
+redrawn in all four directions, far layer wrapped, six sprites in sorted order, which differs there from the order
+of their numbers): 76480 of 76480 pixels equal for both.
 
 ## A 3D example: `examples/cube.jc`
 

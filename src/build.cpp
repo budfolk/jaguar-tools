@@ -77,7 +77,7 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
     // (stable on a TV on a real console). Both lists lie in the same 2 KB block: only the word at +4 changes.
     auto branch = [](uint32_t L) { return (uint64_t(L >> 3) << 24) | (0x7FFull << 3) | 3u; };
     const uint32_t S = sc.list_bytes();   // bytes per list (32 without sprites); header (branch, STOP) behind both
-    const int ns = sc.sprites;
+    const int ns = sc.slots();   // layer pieces and sprites
     const std::string HD = "jc_ol+" + std::to_string(2 * S);
     const uint64_t head0 = branch(olist), head1 = branch(olist + S);
     const std::string C = sc.name + "_ctl";
@@ -126,7 +126,7 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
          "; in use. " << C << ": [0] requested buffer, [1] frame count,\n"
          "; [2] buffer in the list from the next frame on.\n"
          "jc_vbl:\n"
-      << (pad || ns ? "\tmovem.l\td0-d4/a0-a2,-(sp)\n" : "\tmovem.l\td0-d1/a0-a1,-(sp)\n")
+      << (sc.sorted ? "\tmovem.l\td0-d4/a0-a4,-(sp)\n" : pad || ns ? "\tmovem.l\td0-d4/a0-a2,-(sp)\n" : "\tmovem.l\td0-d1/a0-a1,-(sp)\n")
       << "\tmove.w\t#$101,$F000E0\t; clear latch\n";
     if (sc.dbl) h << "\tmove.l\t" << C << ",d0\n\tandi.l\t#1,d0\n";
     else h << "\tmoveq\t#0,d0\n";
@@ -160,19 +160,28 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
              "\tmoveq\t#0,d0\n"
              "\tmove.w\tjc_vdb,d0\n"
              "\tlsl.w\t#3,d0\n"
-             "\tmoveq\t#" << ns - 1 << ",d2\n"
-             ".sp:\n"
-             "\tmove.l\t(a0)+,d3\n"
+             "\tmoveq\t#" << ns - 1 << ",d2\n";
+        // sorted: the template for each slot from NAME_ord (valid half in [0], byte offsets from [1] or [1 + slots])
+        const std::string R = sc.sorted ? "(a4)+" : "(a0)+";
+        if (sc.sorted)
+            h << "\tlea\t" << sc.name << "_ord+4,a3\t; order of the slots (sprite_sort)\n"
+                 "\ttst.l\t" << sc.name << "_ord\n"
+                 "\tbeq.s\t.so\n"
+                 "\tlea\t" << 4 * ns << "(a3),a3\n"
+                 ".so:\n";
+        h << ".sp:\n"
+          << (sc.sorted ? "\tmove.l\t(a3)+,d4\n\tlea\t0(a0,d4.l),a4\n" : "")
+          << "\tmove.l\t" << R << ",d3\n"
              "\tor.l\t(a2)+,d3\n"
              "\tmove.l\td3,(a1)+\n"
-             "\tmove.l\t(a0)+,d3\n"
+             "\tmove.l\t" << R << ",d3\n"
              "\tor.l\t(a2)+,d3\n"
              "\tadd.l\td0,d3\t; YPOS = VDB + 2 y\n"
              "\tmove.l\td3,(a1)+\n"
-             "\tmove.l\t(a0)+,(a1)+\n"
-             "\tmove.l\t(a0)+,(a1)+\n"
-          << (sc.scaled ? "\tmove.l\t(a0)+,(a1)+\t; third phrase (HSCALE, VSCALE, REMAINDER)\n"
-                          "\tmove.l\t(a0)+,(a1)+\n\taddq.l\t#8,a0\n\taddq.l\t#8,a1\n" : "")
+             "\tmove.l\t" << R << ",(a1)+\n"
+             "\tmove.l\t" << R << ",(a1)+\n"
+          << (sc.scaled ? "\tmove.l\t" + R + ",(a1)+\t; third phrase (HSCALE, VSCALE, REMAINDER)\n"
+                          "\tmove.l\t" + R + ",(a1)+\n" + (sc.sorted ? "" : "\taddq.l\t#8,a0\n") + "\taddq.l\t#8,a1\n" : "")
           << "\tdbra\td2,.sp\n"
              "\tclr.l\t(a1)+\t; STOP\n"
              "\tmove.l\t#4,(a1)+\n";
@@ -180,7 +189,13 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
     h << "\tmovea.l\td1,a1\n"
          "\tmove.w\tjc_vdb,d0\n"
          "\tlsl.w\t#3,d0\n"
-         "\tor.w\td0,6(a1)\t; YPOS = VDB (half lines)\n"
+         "\tor.w\td0,6(a1)\t; YPOS = VDB (half lines)\n";
+    if (ns)  // screen_buffer(0): HEIGHT 0, the OP does not show the frame buffer
+        h << "\ttst.l\t" << C << "+12\n"
+             "\tbeq.s\t.fb\n"
+             "\tandi.l\t#$FF003FFF,4(a1)\t; screen_buffer(0): frame buffer object with HEIGHT 0\n"
+             ".fb:\n";
+    h << ""
          "\tmove.w\tjc_olsel,d1\n"
          "\tadd.w\td1,d1\n"
          "\tlea\tjc_olw,a0\n"
@@ -211,7 +226,7 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
         }
         h << "\tmove.l\td2," << C << "+16\n\tmove.l\td3," << C << "+20\n";
     }
-    h << (pad || ns ? "\tmovem.l\t(sp)+,d0-d4/a0-a2\n" : "\tmovem.l\t(sp)+,d0-d1/a0-a1\n") << "\trte\n\n";
+    h << (sc.sorted ? "\tmovem.l\t(sp)+,d0-d4/a0-a4\n" : pad || ns ? "\tmovem.l\t(sp)+,d0-d4/a0-a2\n" : "\tmovem.l\t(sp)+,d0-d1/a0-a1\n") << "\trte\n\n";
     v.handler = h.str();
     const VGeo n = video_geo(sc, true), p = video_geo(sc, false);
     d << "\t.long\njc_vnt:\n\tdc.w\t" << hx(n.hdb) << "," << hx(n.hde) << "," << hx(n.vdb) << "," << hx(n.vi)
@@ -453,6 +468,47 @@ std::string op_budget(const Unit& u) {
     std::snprintf(t, sizeof t, "Frame buffer %d pixels wide at 16 bits: %.1f cycles per line (9.5 for the object, 3 per phrase).\n",
                   sc.w, bg);
     m << t;
+    // Layers (measured on hardware): at most two pieces on a line (wrap in x), together the screen width plus up to
+    // two started phrases; 0.75 cycles per pixel at 16 bits, 0.5 at 8 bits and below (4 bits is not cheaper), 9.5 per
+    // object on the line, at most 5 per object walked over (the two pieces of the other half). From the cartridge a
+    // phrase costs about 20 cycles instead of 3: the layers read from DRAM.
+    double lay = 0;
+    for (const Layer& l : u.layers) {
+        const double px = sc.w + 2.0 * l.ppp(), per = l.bits == 16 ? 0.75 : 0.5;
+        const double one = kObj + sc.w * per + kWalk * 3, two = 2 * kObj + px * per + 2 * kWalk;
+        const double c = std::max(one, two);
+        lay += c;
+        // redrawing a row of tiles: blit_copy per tile line, measured for blitter sprites in phrase mode:
+        // 37 + 3.31 cycles per pixel at 16 bits, 39 + 1.65 at 8 bits
+        const double tl = l.bits == 16 ? 37 + 3.31 * l.w : 39 + 1.65 * l.w * l.bits / 8;
+        char rd[200];
+        std::snprintf(rd, sizeof rd, "a new column of tiles costs the blitter about %.0f cycles (%d tiles of %d lines, "
+                      "%.0f per line, measured), a new row %.0f", tl * l.h * (l.bh / l.h), l.bh / l.h, l.h, tl,
+                      tl * l.h * (l.bw / l.w));
+        std::snprintf(t, sizeof t,
+                      "%s %s (%s, %d bits%s): %.1f cycles per line where it wraps in x (two objects, %.0f pixels), "
+                      "%.1f elsewhere (one object); %s.\n",
+                      l.tiles ? "Tile map" : "Layer", l.name.c_str(),
+                      (l.tiles ? "tiles " + std::to_string(l.w) + " x " + std::to_string(l.h) + ", ring " + std::to_string(l.bw) +
+                                     " x " + std::to_string(l.bh)
+                               : std::to_string(l.w) + " x " + std::to_string(l.h)).c_str(),
+                      l.bits, l.trans ? ", transparent" : "", two, px, one,
+                      l.tiles ? rd : "the image is read from DRAM");
+        m << t;
+    }
+    if (!u.layers.empty()) {
+        const double all = bg + lay;
+        std::snprintf(t, sizeof t,
+                      "Frame buffer and %zu layer%s: %.1f of about 1610 cycles per line (%.0f %%); with `screen_buffer(0)` "
+                      "(the frame buffer hidden) %.1f (%.0f %%). Room for about %d layers of 16 bits as wide as the screen "
+                      "(measured: 6 screen-wide 16-bit objects per line).\n",
+                      u.layers.size(), u.layers.size() > 1 ? "s" : "", all, all / kLine * 100.0, lay + kWalk,
+                      (lay + kWalk) / kLine * 100.0, int(kLine / (kObj + sc.w * 0.75)));
+        m << t;
+        if (all > kLine)
+            m << "WARNING: the frame buffer and the layers together do not fit into a display line; hide the frame "
+                 "buffer with screen_buffer(0) or use 8-bit layers.\n";
+    }
     if (sc.sprites) {
         SprUse su;
         for (const Func& f : u.funcs) sprite_widths(f.body, su);
@@ -471,7 +527,7 @@ std::string op_budget(const Unit& u) {
                           su.scale_unknown || !su.scale ? " (not constant everywhere: assumed 2.0 or more)" : "");
             m << t;
         }
-        const double all = bg + sc.sprites * on, none = bg + sc.sprites * kWalk;
+        const double all = bg + lay + sc.sprites * on, none = bg + lay + sc.sprites * kWalk;
         std::snprintf(t, sizeof t,
                       "%d sprites: %.1f cycles each on a line it covers (widest sprite %d pixels%s), at most 5 on every other "
                       "line (the OP walks over every object of the list on every line).\n"
@@ -482,13 +538,16 @@ std::string op_budget(const Unit& u) {
         if (all > kLine)
             m << "WARNING: with all sprites on one line the OP does not finish the line; the last sprites of the list "
                  "are cut off there. Use fewer or narrower sprites, or keep them apart vertically.\n";
-        std::snprintf(t, sizeof t, "Room on a line next to the frame buffer: %d sprites of %d pixels.\n",
-                      int((kLine - bg) / on), w);
+        std::snprintf(t, sizeof t, "Room on a line next to the frame buffer%s: %d sprites of %d pixels.\n",
+                      u.layers.empty() ? "" : " and the layers", int(std::max(0.0, kLine - bg - lay) / on), w);
         m << t;
+        // sorted: move.l (a3)+ and lea d8(An,Dn) more per slot (12 + 12 cycles), scaled without the addq for a0
+        const int per = (sc.scaled ? 186 : 134) + (sc.sorted ? (sc.scaled ? 16 : 24) : 0);
         std::snprintf(t, sizeof t,
-                      "68000 in the vertical blank: about %d cycles per field to copy the %d sprites into the list "
-                      "(%d each, counted from the instruction times, not measured).\n",
-                      (sc.scaled ? 186 : 134) * sc.sprites, sc.sprites, sc.scaled ? 186 : 134);  // scaled: + 2 move.l, 2 addq
+                      "68000 in the vertical blank: about %d cycles per field to copy the %d %s into the list "
+                      "(%d each%s, counted from the instruction times, not measured).\n",
+                      per * sc.slots(), sc.slots(), u.layers.empty() ? "sprites" : "sprites and layer pieces", per,
+                      sc.sorted ? ", in the order of sprite_sort" : "");
         m << t;
     }
     m << "The OP takes this time from the bus on every display line: Tom's DRAM accesses and the blitter wait meanwhile.\n";
@@ -776,7 +835,9 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
                 bm.frame_fields = u.frame_fields;
                 // Share of the OP on the bus over a field: cycles per display line (frame buffer, sprites only run over) of
                 // 1690 cycles per line, on H of 262 lines (524 half lines of 845)
-                bm.op_line = (9.5 + 3.0 * scr->w / 4 + 5.0 * scr->sprites) / 1690.0;
+                double lay = 0;   // layers as in op_budget: one piece per layer on the line, three walked over
+                for (const Layer& l : u.layers) lay += 9.5 + scr->w * (l.bits == 16 ? 0.75 : 0.5) + 15.0;
+                bm.op_line = (9.5 + 3.0 * scr->w / 4 + 5.0 * scr->sprites + lay) / 1690.0;
                 bm.op_share = bm.op_line * scr->h / 262.0;
                 bm.disp_from = 15 * 845.0;  // VI lies 15 half lines before VDB (video_geo)
                 bm.disp_len = scr->h * 1690.0;
