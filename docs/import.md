@@ -96,7 +96,7 @@ Environment: `JAGTOOLS` (the jaguar-tools folder), `JAGGCC` (an m68k-elf gcc for
 
 ## Examples
 
-`examples/import` holds two small test projects: `asmdemo` (rmac and rln with an include folder, a RAM program and
+`examples/import` in the package (`tests/jagimport` in the sources) holds two small test projects: `asmdemo` (rmac and rln with an include folder, a RAM program and
 a cartridge image made with `cat` and `truncate`; it contains a hardware bug 13 pattern and a GPU block larger than
 4 KB on purpose, so the report has something to show) and `cgame` (startup in rmac, C with gcc, one file with
 floating point). `python tools\importcheck.py` imports both and checks the reports.
