@@ -1957,6 +1957,49 @@ void text_values() {
     } catch (const CompileError& e) {
         CHECK(false, "layers: %s", e.what());
     }
+    // CLUT and line buffer as blit destinations: CLUT directly (no mirror, 7.15 per phrase), CLUT + $8000 writes
+    // nothing (error), the line buffer in the frame part loses data (error), before the frame it works
+    {
+        struct C {
+            const char* src;
+            bool ok;
+            uint32_t r0;
+        };
+        const C cs[] = {
+            {"data img: dram u32[64] = { 1, 2, 3, 4, $12345678, 6, 7, 8 };\ngpu fn main() -> u32 {\n"
+             "    let c: *local u32 = $F00400;\n    blit_copy(c, img, 8);\n    blit_wait();\n    return c[4];\n}\n", true, 0x12345678},
+            {"data img: dram u32[64];\ngpu fn main() -> u32 {\n    let c: *local u32 = $F08400;\n    blit_copy(c, img, 8);\n"
+             "    blit_wait();\n    return 0;\n}\n", false, 0},
+            {"screen s: 320 x 240 rgb16;\ndata img: dram u32[64] = { 5, 6, 7, 8 };\ngpu fn main() -> u32 {\n"
+             "    let lb: *local u32 = $F00800;\n    blit_copy(lb, img, 16);\n    blit_wait();\n    return lb[2];\n}\n", true, 7},
+            {"screen s: 320 x 240 rgb16;\ndata img: dram u32[64];\ngpu fn main() -> u32 {\n    let lb: *local u32 = $F00800;\n"
+             "    frame {\n        blit_copy(lb, img, 16);\n        blit_wait();\n    }\n    return 0;\n}\n", false, 0},
+            {"screen s: 320 x 240 rgb16;\ndata img: dram u32[64];\ngpu fn main() -> u32 {\n    let lb: *local u32 = $F00800;\n"
+             "    frame {\n        blit_copy(img, lb, 16);\n        blit_wait();\n    }\n    return 0;\n}\n", false, 0},
+        };
+        for (const C& c : cs) {
+            try {
+                Unit u = parse("l.jc", c.src);
+                std::vector<Compiled> fs;
+                for (const Func& f : u.funcs) fs.push_back(compile_func(u, f, {}));
+                const Build b = make_build(u, fs, {}, "l.jc");
+                const bool ok = !b.mains.empty() && b.mains[0].ok;
+                CHECK(ok == c.ok && (!ok || b.mains[0].r0 == c.r0), "CLUT/line buffer blit: ok %d (expected %d), r0 $%X: %s", ok,
+                      c.ok, b.mains.empty() ? 0u : b.mains[0].r0, b.mains.empty() ? "" : b.mains[0].err.c_str());
+                if (!c.ok && !b.mains.empty())
+                    CHECK(b.mains[0].err.find("measured on the Jaguar") != std::string::npos, "CLUT/line buffer: reason %s", b.mains[0].err.c_str());
+            } catch (const CompileError& e) {
+                CHECK(false, "CLUT/line buffer blit: %s", e.what());
+            }
+        }
+        int64_t pl = 0, fx = 0;
+        const char* note = "";
+        CHECK(blit_cost(BlitMem::Dram, BlitMem::Clut, false, pl, fx, note) && pl == 358 &&
+                  blit_cost(BlitMem::LineBuf, BlitMem::Dram, false, pl, fx, note) && pl == 562 &&
+                  !blit_cost(BlitMem::Dram, BlitMem::ClutMirror, false, pl, fx, note) &&
+                  span_cost(SpanMode::CopyKey, 16, BlitMem::Dram, true, pl, fx, note, BlitMem::LineBuf) && pl == 383,
+              "CLUT/line buffer costs (measured)");
+    }
     // camera: after the screen, one per program, limits; the library comes with it (Jerry computes, Tom draws)
     for (const char* bad : {"camera c: focal 160;\nscreen s: 320 x 240 rgb16;\ngpu fn main() -> u32 { return 0; }\n",
                             "screen s: 320 x 240 rgb16;\ncamera c: focal 8;\ngpu fn main() -> u32 { return 0; }\n",

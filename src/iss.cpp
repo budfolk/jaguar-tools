@@ -197,6 +197,26 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
         }
         mem_w(a & ~3u, w);
     };
+    // Paths that lose data on the silicon. CLUT + $8000 writes nothing; the line buffer is no blit destination and
+    // no source while the display runs (in the frame part): writes into the buffer the video is putting out are lost,
+    // reads return wrong data.
+    auto blit_lost = [&](uint32_t src, uint32_t dst, bool reads) -> bool {
+        const BlitMem s = blit_mem(src), d = blit_mem(dst);
+        if (d == BlitMem::ClutMirror) {
+            blit_err = "blit into CLUT + $8000 (" + hx(dst) + "): no write path on the silicon, the blit runs but the CLUT keeps "
+                       "its old contents (measured on the Jaguar); write the CLUT at $F00400 (palette() or a blit there)";
+            return true;
+        }
+        const bool lb = d == BlitMem::LineBuf || d == BlitMem::LineBufMirror ||
+                        (reads && (s == BlitMem::LineBuf || s == BlitMem::LineBufMirror));
+        if (lb && !res.frame_begin.empty()) {
+            blit_err = std::string("blit ") + (d == BlitMem::LineBuf || d == BlitMem::LineBufMirror ? "into" : "out of") +
+                       " the line buffer in the frame part, while the display runs: writes into the buffer the video puts out "
+                       "are lost, reads return wrong data (measured on the Jaguar)";
+            return true;
+        }
+        return false;
+    };
     auto span_blit = [&](uint32_t cmd) {
         constexpr uint32_t SRCEN = 1, DSTEN = 8, DSTENZ = 0x10, DSTWRZ = 0x20, DSTA2 = 0x800, GOURD = 0x1000,
                            GOURZ = 0x2000, PATDSEL = 0x10000, ZMODEGT = 0x100000, LFU_REPL = 0x01800000,
@@ -231,8 +251,11 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
         int64_t pp = 0, fx = 0;
         const char* note = "";
         const BlitMem sm = (m == SpanMode::Texture || m == SpanMode::Copy || m == SpanMode::CopyKey) ? blit_mem(S.base) : BlitMem::Other;
-        if (blit_mem(D.base) != BlitMem::Dram) return blit_err = "span destination not in DRAM (not measured)", void();
-        if (!span_cost(m, bits, sm, a2d, pp, fx, note))
+        if (blit_lost(S.base, D.base, sm != BlitMem::Other)) return;
+        const BlitMem dm = blit_mem(D.base);
+        if (dm != BlitMem::Dram && dm != BlitMem::LineBuf && dm != BlitMem::LineBufMirror && dm != BlitMem::Clut)
+            return blit_err = "span destination not in DRAM, the line buffer or the CLUT (not measured)", void();
+        if (!span_cost(m, bits, sm, a2d, pp, fx, note, dm))
             return blit_err = "span type not measured (depth " + std::to_string(bits) + ", destination " +
                               (a2d ? "A2" : "A1") + ", source " + blit_mem_name(sm) + ")", void();
         const int ppp = 64 / bits;  // pixels per phrase
@@ -313,6 +336,7 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
         const uint32_t src = a1, dst = copy ? a2 : a1;
         if ((src & 7) || (dst & 7)) return blit_err = "blit address not on a phrase boundary (8 bytes)", void();
         if (n & 1) return blit_err = "odd number of longwords in phrase mode (not measured)", void();
+        if (blit_lost(src, dst, copy)) return;
         int64_t pl = 0, fx = 0;
         const char* note = "";
         // same DRAM page (2 KB): start and end of source and destination within one page

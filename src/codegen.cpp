@@ -1334,10 +1334,33 @@ private:
             err("blit_fill: destination in DRAM or in Tom's RAM");
         // Destination in Tom's own RAM: through the write mirror +$8000 (copy 2.56 instead of 3.59 clocks per longword;
         // fill 1.02 instead of 2.05)
+        // a CLUT + $8000 destination is no write path (the blit runs, the CLUT keeps its old contents); write the CLUT
+        // itself ($F00400..$F007FF) directly, not through the write mirror
+        const uint32_t dc = d.is_const ? uint32_t(d.c) & 0xFFFFFF : 0;
+        if (d.is_const && dc >= 0xF08400 && dc < 0xF08800)
+            err(n + ": destination CLUT + $8000: the blit runs but the CLUT keeps its old contents (measured on the "
+                "Jaguar); write the CLUT at $F00400");
+        const bool clut = d.is_const && dc >= 0xF00400 && dc < 0xF00800;
         Val dst = d;
-        if (d.ty.space == Space::Local) {
-            dst = binop("+", d, konst(0x8000));
-            dst.ty = d.ty;
+        if (d.ty.space == Space::Local && !clut) {
+            const bool tomram = d.is_const && dc >= 0xF03000 && dc < 0xF04000;
+            if (tomram || !d.is_const) {
+                if (tomram) {
+                    dst = binop("+", d, konst(0x8000));
+                } else {
+                    // mirror only for Tom's RAM ($F03000..$F03FFF, bit 13 set): + (bit 13 << 2). CLUT and line buffer
+                    // (bit 13 clear) directly, otherwise a CLUT blit would be lost on the silicon
+                    const int r = own(d);
+                    const int b = newv();
+                    emit(mk(Op::MOVE, r, b));
+                    emit(mk(Op::SHRQ, -1, b, 13));
+                    emit(mk(Op::SHLQ, -1, b, 31));
+                    emit(mk(Op::SHRQ, -1, b, 16));
+                    emit(mk(Op::OR, b, r));
+                    dst = tempv(r, d.ty);
+                }
+                dst.ty = d.ty;
+            }
         }
         const int rdst = reg(dst), rsrc = fill ? -1 : reg(a1);
         // B_COUNT = $10000 | n (one line)

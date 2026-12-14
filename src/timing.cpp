@@ -585,7 +585,8 @@ IssueInfo TState::commit(const Ins& in, bool taken, const MemAcc* acc) {
     return is;
 }
 
-bool span_cost(SpanMode m, int bits, BlitMem src, bool dsta2, int64_t& per_px, int64_t& fixed, const char*& note) {
+bool span_cost(SpanMode m, int bits, BlitMem src, bool dsta2, int64_t& per_px, int64_t& fixed, const char*& note,
+               BlitMem dst) {
     // Table value per span (gen_blit: position, B_COUNT, store B_CMD, wait on B_CMD, loop) minus Tom's
     // share in exactly this loop; the share is calibrated (jccheck "spans against hardware" hits the table).
     struct S {
@@ -614,6 +615,43 @@ bool span_cost(SpanMode m, int bits, BlitMem src, bool dsta2, int64_t& per_px, i
         {SpanMode::CopyKey, 8, BlitMem::Dram, true, 3300, 168, 2430, "measured DCOMPEN+DSTEN (1.68)"},
         {SpanMode::CopyKey, 16, BlitMem::Dram, true, 3300, 333, 2430, "measured DCOMPEN+DSTEN (3.33)"},
     };
+    if (dst == BlitMem::LineBufMirror) dst = BlitMem::LineBuf;
+    if (dst != BlitMem::Dram || src == BlitMem::LineBuf || src == BlitMem::LineBufMirror || src == BlitMem::Clut) {
+        // Copies into and out of the line buffer and the CLUT, phrase mode, 16 bits, A1 source, A2 destination,
+        // quiet bus (measured on the Jaguar). Per phrase (4 pixels): DRAM -> line buffer 7.15, Tom's RAM -> 13.27,
+        // CLUT -> 13.24; with DCOMPEN + DSTEN 15.33 / 21.40 / 21.40; fill 4.11; line buffer -> DRAM 11.24;
+        // DRAM -> CLUT 7.15, CLUT -> DRAM 11.24. 33 to 37 per blit. Tom's share as for the 16-bit copies (2400).
+        // The line buffer through +$8000 (5.10) is faster on the silicon but loses data just the same; jagcc uses
+        // the direct value (safely too high).
+        struct L {
+            SpanMode m;
+            BlitMem s, d;
+            int64_t ov, px;
+            const char* note;
+        };
+        static const L ls[] = {
+            {SpanMode::Copy, BlitMem::Dram, BlitMem::LineBuf, 3600, 179, "measured: DRAM -> line buffer (7.15 per phrase)"},
+            {SpanMode::Copy, BlitMem::TomRam, BlitMem::LineBuf, 3300, 332, "measured: GPU RAM -> line buffer (13.27)"},
+            {SpanMode::Copy, BlitMem::Clut, BlitMem::LineBuf, 3600, 331, "measured: CLUT -> line buffer (13.24)"},
+            {SpanMode::CopyKey, BlitMem::Dram, BlitMem::LineBuf, 3400, 383, "measured: DCOMPEN+DSTEN DRAM -> line buffer (15.33)"},
+            {SpanMode::CopyKey, BlitMem::TomRam, BlitMem::LineBuf, 3300, 535, "measured: DCOMPEN+DSTEN GPU RAM -> line buffer (21.40)"},
+            {SpanMode::CopyKey, BlitMem::Clut, BlitMem::LineBuf, 3300, 535, "measured: DCOMPEN+DSTEN CLUT -> line buffer (21.40)"},
+            {SpanMode::Fill, BlitMem::Other, BlitMem::LineBuf, 3500, 103, "measured: PATDSEL fill into the line buffer (4.11)"},
+            {SpanMode::Copy, BlitMem::LineBuf, BlitMem::Dram, 3700, 281, "measured: line buffer -> DRAM (11.24)"},
+            {SpanMode::Copy, BlitMem::LineBufMirror, BlitMem::Dram, 3700, 281, "measured: line buffer -> DRAM (11.24)"},
+            {SpanMode::Copy, BlitMem::Dram, BlitMem::Clut, 3600, 179, "measured: DRAM -> CLUT (7.15)"},
+            {SpanMode::Copy, BlitMem::Clut, BlitMem::Dram, 3700, 281, "measured: CLUT -> DRAM (11.24)"},
+        };
+        if (bits != 16) return false;
+        for (const L& l : ls)
+            if (l.m == m && (l.s == BlitMem::Other || l.s == src) && l.d == dst && (dsta2 || m == SpanMode::Fill)) {
+                per_px = l.px;
+                fixed = l.ov - 2400 + blit_fixed_adjust;
+                note = l.note;
+                return true;
+            }
+        return false;
+    }
     for (const S& s : ss)
         if (s.m == m && (s.bits == 0 || s.bits == bits) && (s.src == BlitMem::Other || s.src == src) && s.dsta2 == dsta2) {
             per_px = s.px;
@@ -630,6 +668,10 @@ BlitMem blit_mem(uint32_t a) {
     if (a >= 0x800000 && a < 0xE00000) return BlitMem::Rom;
     if (a >= 0xF03000 && a < 0xF04000) return BlitMem::TomRam;
     if (a >= 0xF0B000 && a < 0xF0C000) return BlitMem::TomMirror;
+    if (a >= 0xF00800 && a < 0xF02000) return BlitMem::LineBuf;        // measured on the Jaguar
+    if (a >= 0xF08800 && a < 0xF0A000) return BlitMem::LineBufMirror;
+    if (a >= 0xF00400 && a < 0xF00800) return BlitMem::Clut;
+    if (a >= 0xF08400 && a < 0xF08800) return BlitMem::ClutMirror;
     if (a >= 0xF1B000 && a < 0xF1D000) return BlitMem::JerryRam;
     return BlitMem::Other;
 }
@@ -641,6 +683,10 @@ const char* blit_mem_name(BlitMem m) {
         case BlitMem::TomRam: return "Tom's RAM";
         case BlitMem::TomMirror: return "Tom's RAM (write mirror)";
         case BlitMem::JerryRam: return "Jerry's RAM";
+        case BlitMem::LineBuf: return "line buffer";
+        case BlitMem::LineBufMirror: return "line buffer (+$8000)";
+        case BlitMem::Clut: return "CLUT";
+        case BlitMem::ClutMirror: return "CLUT + $8000";
         default: return "elsewhere";
     }
 }
@@ -666,6 +712,15 @@ bool blit_cost(BlitMem src, BlitMem dst, bool fill, int64_t& per_long, int64_t& 
         {BlitMem::Dram, BlitMem::TomMirror, 254, 885, "lcopy Tests 36-39 (2,56)"},
         {BlitMem::Dram, BlitMem::TomRam, 355, 1160, "lcopy Tests 40-43 (3,59)"},
         {BlitMem::TomRam, BlitMem::Dram, 557, 1235, "lcopy Tests 44-47 (5,63)"},
+        // Line buffer and CLUT cost what Tom's RAM costs (per phrase 7.15 in, 11.24 out, through +$8000 5.10; from
+        // Tom's RAM or the CLUT 13.27 / 13.24). Fixed as the paths into and out of Tom's RAM.
+        {BlitMem::Dram, BlitMem::LineBuf, 358, 1160, "measured: DRAM -> line buffer (7.15 per phrase)"},
+        {BlitMem::Dram, BlitMem::LineBufMirror, 255, 885, "measured: DRAM -> line buffer + $8000 (5.10)"},
+        {BlitMem::TomRam, BlitMem::LineBuf, 664, 1160, "measured: GPU RAM -> line buffer (13.27)"},
+        {BlitMem::Clut, BlitMem::LineBuf, 662, 1160, "measured: CLUT -> line buffer (13.24)"},
+        {BlitMem::LineBuf, BlitMem::Dram, 562, 1235, "measured: line buffer -> DRAM (11.24)"},
+        {BlitMem::Dram, BlitMem::Clut, 358, 1160, "measured: DRAM -> CLUT (7.15)"},
+        {BlitMem::Clut, BlitMem::Dram, 562, 1235, "measured: CLUT -> DRAM (11.24)"},
         // DERIVED: 11.74 per longword, fixed as DRAM -> DRAM plus 5 (span 38 instead of 33)
         {BlitMem::Rom, BlitMem::Dram, 1174, 1610, "measured copy_rom_dram_phrase32"},
     };
@@ -677,6 +732,7 @@ bool blit_cost(BlitMem src, BlitMem dst, bool fill, int64_t& per_long, int64_t& 
             case BlitMem::Dram: per_long = 102; fixed = 1110; note = "measured (1.02)"; return true;
             case BlitMem::TomMirror: per_long = 102; fixed = 810; note = "measured (1.02)"; return true;
             case BlitMem::TomRam: per_long = 204; fixed = 810; note = "measured (2.05)"; return true;
+            case BlitMem::LineBuf: per_long = 206; fixed = 810; note = "measured: fill into the line buffer (4.11 per phrase)"; return true;
             default: return false;
         }
     }

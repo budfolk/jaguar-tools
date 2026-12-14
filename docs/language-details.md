@@ -85,6 +85,16 @@ blitter width such as 64, 256, 320; positions in pixels):
 - `blit_sprite(image, width, depth, x, y, src, swidth, sx, sy, n[, key])`: copy of one line from a source image (8, 16,
   32 bits, same position within the phrase as the destination); with a key, pixels equal to the key are left unchanged
   (DCOMPEN with DSTEN, 1.68 / 3.33 cycles per pixel at 8 / 16 bits).
+  Without DSTEN the blitter would write the old B_DSTD into the keyed pixels in phrase mode (measured), so jagcc
+  always sets it: a transparent copy costs twice a plain one (into the line buffer 15.33 instead of 7.15 per phrase).
+- CLUT and line buffer as blit targets (measured on the Jaguar): the CLUT ($F00400, 512 bytes;
+  $F00600 repeats $F00400) and the line buffers ($F00800..$F01FFF) cost what Tom's RAM costs: DRAM to CLUT or line
+  buffer 7.15 cycles per phrase, back 11.24, from Tom's RAM or the CLUT 13.3, a fill 4.11. `blit_copy` into a
+  `*local` pointer goes through the write mirror +$8000 only in Tom's RAM: CLUT + $8000 ($F08400) is no write path
+  (the blit runs, the CLUT keeps its old contents), and jagcc reports a blit there as an error. A blit into or out of
+  the line buffer in the `frame` part is an error too: while the display runs, writes into the buffer the video puts
+  out are lost and reads return wrong data; before the frame loop it works. `palette()` writes the CLUT with Tom's
+  stores, not with the blitter.
 
 Programs (docs/program-build.md): `gpu fn main()` and `dsp fn dsp_main()`
 without arguments are the entry points of a program (`--build`). Local data lives in the RAM of the processor whose

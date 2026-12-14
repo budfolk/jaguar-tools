@@ -78,7 +78,9 @@ struct ExtConsts {
 const ExtConsts& ext_consts(bool dsp);
 
 // Blitter driven by Tom, one line, 32-bit pixels in phrase mode.
-enum class BlitMem : uint8_t { Dram, Rom, TomRam, TomMirror, JerryRam, Other };
+// Line buffer $F00800..$F01FFF (also through +$8000), CLUT $F00400..$F007FF (512 bytes, $F00600 repeats $F00400);
+// CLUT + $8000 ($F08400..$F087FF) is no write path: the blit runs, the CLUT keeps its old contents.
+enum class BlitMem : uint8_t { Dram, Rom, TomRam, TomMirror, JerryRam, LineBuf, LineBufMirror, Clut, ClutMirror, Other };
 BlitMem blit_mem(uint32_t a);
 const char* blit_mem_name(BlitMem m);
 // Clocks (hundredths) per longword and fixed per blit from the STORE to B_CMD until "done" (without Tom's instructions).
@@ -95,7 +97,9 @@ extern bool blit_span_spread;
 enum class SpanMode : uint8_t { Fill, Gouraud, ZGouraud, Texture, Copy, CopyKey };
 // Clocks (hundredths) per pixel and fixed per span (without Tom's instructions); bits pixel depth, src memory of the source
 // (texture, copy), dsta2: destination is A2. false: kind not measured.
-bool span_cost(SpanMode m, int bits, BlitMem src, bool dsta2, int64_t& per_px, int64_t& fixed, const char*& note);
+// dst: memory of the destination (DRAM; line buffer and CLUT at 16 bits)
+bool span_cost(SpanMode m, int bits, BlitMem src, bool dsta2, int64_t& per_px, int64_t& fixed, const char*& note,
+               BlitMem dst = BlitMem::Dram);
 
 enum class Stall : uint8_t {
     None, Port, Reg, RegLoad, RegDiv, RegMove, StoreData, Mem, Flags, DivQueue, Jump, RegExt, Bus, Count

@@ -2,6 +2,15 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261214-1236
+
+- jagcc costs blits into the CLUT and the line buffer as measured on the console: 7.15 cycles per phrase in, 11.24 out, transparent copies 15.3.
+- jagcc reports a blit to CLUT + $8000, and a blit into or out of the line buffer while the display runs, as build errors.
+- `blit_copy` and `blit_fill` use Tom's write mirror only for Tom's RAM, so a palette loaded by blit now arrives.
+- In the emulator, blitter copies into the line buffer and the CLUT cost what they cost on the console (like Tom's RAM), within 1 % of the measurements.
+- In the emulator, a blit into the line buffer that the video is putting out is lost, as on the console; a blit to CLUT + $8000 runs but writes nothing.
+- `--audit` and developer mode warn about blits into or out of the displayed line buffer, blits to CLUT + $8000, and colour-key copies without DSTEN in phrase mode.
+
 ## 20261214-1213
 
 - New built-in 3D camera: `camera` with `cam_look`, `cam_model`, `cam_floor`, `cam_light` and `cam_draw`. Jerry transforms with the MAC chain, clips at the near plane and sorts by depth; Tom draws.
