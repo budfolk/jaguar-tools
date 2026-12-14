@@ -126,6 +126,8 @@ known one: `game.jc:12: unknown name PAD_LFT`, `    did you mean PAD_LEFT?`.
 | `python tools/jagsnd.py SOUND.wav [--rate HZ] [--format s16\|u8] [--lang jc\|c\|asm\|bin]` | sound converter: mono, new rate, 16 or 8 bit; prints the pitch step for jc's `play` |
 | `python tools/jagmap.py LEVEL.png [--tile 16x16] [--format rgb16\|clut8] [--name N] [-o OUT.jc]` | tile maps: a large picture of a level to tiles (equal ones merged) and a map for jc's `tilemap` layers |
 | `python tools/scrollcheck.py` | scrolling acceptance: `examples/scroll.jc` in jagrun against a model of layers and sorted sprites, pixel by pixel |
+| `python tools/jagobj.py MODEL.obj [--scale S\|--fit N] [--colour RRGGBB] [--name N] [-o OUT.jc]` | 3D models: OBJ (and its .mtl colours) to a jc table for the built-in `camera` |
+| `python tools/cam3dcheck.py` | 3D acceptance: camera scenes and `examples/village.jc` in jagrun against a model, pixel by pixel |
 | `python tools/jagmusic.py SONG.jmt\|SONG.mod [-o OUT.jc] [--name N] [--rate HZ] [--wav OUT.wav]` | music for the player on Jerry (`sound ... music M`): own text songs with made-up instruments or ProTracker modules to a jc table; `--wav` to listen first ([language-details.md](language-details.md)) |
 | `python tools/musiccheck.py` | music acceptance: a module and the example song in jagrun against the model, sample by sample |
 | `python tools/jagnote.py TUNE.txt [--lang jc]` | music: notes (`C4:2 E4 G4:4 -`) to pitch steps and lengths for jc's `play`, with a player in jc |

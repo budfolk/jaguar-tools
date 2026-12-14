@@ -177,6 +177,30 @@ quad_tex(image, width, height, depth, v, tex, twidth);
   code and its data (names starting with poly_ are taken), each call site 300 to 450 bytes more. Example:
   `examples/cube.jc` (a rotating textured cube).
 
+## 3D camera: `camera`
+
+```
+screen scr: 320 x 240 rgb16 double;
+camera cam: focal 160;                 // [near 16] [faces 512] [vertices 1024] [objects 64]
+import "village_data.jc";              // models from tools/jagobj.py (OBJ files)
+
+cam_light(x, y, z, ambient);           // direction toward the light (length 16384) and ambient light 0..256
+cam_look(x, y, z, yaw, pitch);         // a new picture: camera position and view (angles 0..255 a full turn)
+cam_floor(field, x, y, z);             // ground first, whatever its depth
+cam_model(house, x, y, z, yaw);        // a model turned about the y axis
+cam_draw(image);                       // Jerry: turn, project, cull, clip, sort; Tom: draw far to near
+```
+
+- World in whole units (i32), y up; yaw 0 looks along +z, 64 along +x; pitch 64 straight up, 192 down.
+- Jerry computes the geometry with the MAC chain (a job like `start`/`finish`), Tom draws flat shaded polygons with
+  the built-in `quad`. Faces that look away are dropped, polygons crossing the near plane or far outside the screen
+  are clipped, the rest are sorted by depth (painter's algorithm).
+- Limits of the silicon in the design: corners in camera space stay within 16 bits (objects further than 32767
+  units from the camera are left out); `faces` and `vertices` per picture.
+- `tools/jagobj.py MODEL.obj [--scale S] [-o MODEL.jc]` writes a model; colours from the `.mtl` file.
+- Cost (examples/village.jc, 11 objects, about 140 faces, 320 x 240): 20 pictures per second. Example:
+  `examples/village.jc`; details in language-details.md.
+
 ## Text (Tom): `text`, `num`, `hex`
 
 ```

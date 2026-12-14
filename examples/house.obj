@@ -1,0 +1,31 @@
+# house: own model for the 3D example (tests/village_models.py)
+mtllib village.mtl
+v -200 0 160
+v 200 0 160
+v 200 240 160
+v -200 240 160
+v -200 0 -160
+v 200 0 -160
+v 200 240 -160
+v -200 240 -160
+v -220 240 180
+v 220 240 180
+v 220 240 -180
+v -220 240 -180
+v -220 390 0
+v 220 390 0
+v -200 370 0
+v 200 370 0
+usemtl wall
+f 1 2 3 4
+f 6 5 8 7
+usemtl wall2
+f 5 1 4 8
+f 2 6 7 3
+usemtl roof
+f 9 10 14 13
+f 11 12 13 14
+f 12 11 10 9
+usemtl gable
+f 8 4 15
+f 3 7 16

@@ -1,0 +1,481 @@
+// Built-in 3D basics: camera, turning and projection with the MAC chain, clipping at the near plane and at a
+// guard band around the screen, sorting by depth (painter's algorithm) and flat shaded polygons over the built-in
+// quad. Jerry computes the geometry as a job (start/finish), Tom draws. jagcc adds this file when the program
+// declares `camera NAME: focal F [near N] [faces M] [vertices V] [objects K];` after its screen and replaces @N@ by
+// the name and the @...@ numbers by the values of the declaration and the screen.
+//
+// Number formats:
+// - world and model coordinates: whole units (i32 in the world, model corners within +-16383);
+// - turning matrices: 2.14 (16384 = 1.0), angles 0..255 for a full turn;
+// - camera space: 20.12 (4096 = 1 unit); the parts that pass through the MAC chain (corners, the camera seen from
+//   the model, the offset of an object from the camera) stay within 16 bits: objects whose offset from the camera
+//   does not fit (|dx| + |dz| or |dy| above 32767 units) are left out ("camera space 16 bits");
+// - screen: 16.16 as for tri/quad.
+// Camera space: x right, y up, z into the screen. Projection: sx = W/2 + x F / z, sy = H/2 - y F / z.
+//
+// A model (tools/jagobj.py): [0] corners, [1] faces, [2] radius, [3] 0; then four longs per corner (x, y, z, 0); then
+// ten longs per face: [0] 3 or 4 corners, [1] colour (rgb16), [2..5] corner numbers, [6..8] normal (2.14),
+// [9] normal . first corner (2.14 x units).
+
+// sin(2 pi k / 256) in 2.14
+data @N@_sin: dram i32[256] = { @SIN@ };
+// state: [0..2] camera position, [3] yaw, [4] pitch, [14..16] light direction (2.14, toward the light, length
+// 16384), [17] ambient light 0..256, [18] polygons in the list, [19] objects in the list; while drawing: [10] corners
+// in the corner list, [11] 1 = a polygon needs clipping
+data @N@_st: dram i32[20] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11585, -11585, 64, 0, 0 };
+// objects of this picture, 24 longs each: [0] model, [1..3] position, [4] yaw (+ 256: floor), [5] 1 = drawn, [6..8] offset in camera
+// space (20.12), [9..16] matrix M without its 0 (2.14), [17..19] the camera and [20..22] the light seen from the
+// model, [23] first corner in the corner list
+data @N@_ob: dram i32[@OB@];
+// corners of all objects in camera space, 8 longs each: X, Y, Z (20.12), screen x, y (16.16), outside code
+data @N@_vc: dram i32[@VC@];
+// polygon list: @REC@ bytes per polygon: [0] corners (bits 8..12: outside code, to be clipped), [1] colour, then x, y
+// (16.16) of up to 9 corners; a polygon to be clipped has its corners in camera space from [12] on
+data @N@_fl: dram i32[@FL@];
+// sort keys ((32767 - depth) << 16 | polygon number) and their copy for the radix sort, the counters
+data @N@_k: dram u32[@FACES@];
+data @N@_k2: dram u32[@FACES@];
+data @N@_cnt: dram u32[32];
+// polygon being clipped: up to 9 corners X, Y, Z (20.12), two buffers
+data @N@_pa: dram i32[28];
+data @N@_pb: dram i32[28];
+// corners for quad (x, y, a, b)
+data @N@_q: local i32[16];
+
+// first step: for every object the offset and the matrix in camera space, the camera and the light seen from the
+// model and its place in the corner list; objects behind the camera or too far away for 16 bits are left out
+dsp call fn @N@_setup() {
+    let st: *dram i32 = @N@_st;
+    // C = P(pitch) W(yaw): W: x' = x cy - z sy, z' = x sy + z cy; P: y'' = y cp - z' sp, z'' = y sp + z' cp
+    let cyaw = st[3];
+    let sy = @N@_sin[cyaw];
+    let cy = @N@_sin[(cyaw + 64) & 255];
+    let sp = @N@_sin[st[4]];
+    let cp = @N@_sin[(st[4] + 64) & 255];
+    var used: u32 = 0;
+    var ob: *dram i32 = @N@_ob;
+    for i in 0..st[19] {
+        let m: *dram i32 = ob[0];
+        let r = m[2];
+        let nv = m[0];
+        let dx = ob[1] - st[0];
+        let dy = ob[2] - st[1];
+        let dz = ob[3] - st[2];
+        ob[5] = 0;
+        // camera space 16 bits: the offset and the camera seen from the model must fit into the MAC chain
+        if abs(dx) + abs(dz) + r <= 32767 && abs(dy) + r <= 32767 && used + nv <= @VERTS@ {
+            // offset in camera space (20.12)
+            let tz = mac(imul16(cp, sy) >> 14, dx, sp, dy, imul16(cp, cy) >> 14, dz) >> 2;
+            if tz + (r << 12) >= @NEAR12@ {
+                ob[5] = 1;
+                ob[6] = mac(cy, dx, 0 - sy, dz) >> 2;
+                ob[7] = mac(0 - (imul16(sp, sy) >> 14), dx, cp, dy, 0 - (imul16(sp, cy) >> 14), dz) >> 2;
+                ob[8] = tz;
+                ob[23] = used;
+                used += nv;
+                // M = P(pitch) W(yaw of the camera - yaw of the object)
+                let yaw = ob[4] & 255;
+                let a = (cyaw - yaw) & 255;
+                let sa = @N@_sin[a];
+                let ca = @N@_sin[(a + 64) & 255];
+                ob[9] = ca;
+                ob[10] = 0 - sa;
+                ob[11] = 0 - (imul16(sp, sa) >> 14);
+                ob[12] = cp;
+                ob[13] = 0 - (imul16(sp, ca) >> 14);
+                ob[14] = imul16(cp, sa) >> 14;
+                ob[15] = sp;
+                ob[16] = imul16(cp, ca) >> 14;
+                // the camera and the light seen from the model: W(yaw) (camera - object), W(yaw) light
+                let so = @N@_sin[yaw];
+                let co = @N@_sin[(yaw + 64) & 255];
+                ob[17] = mac(co, 0 - dx, 0 - so, 0 - dz) >> 14;
+                ob[18] = 0 - dy;
+                ob[19] = mac(so, 0 - dx, co, 0 - dz) >> 14;
+                ob[20] = mac(co, st[14], 0 - so, st[16]) >> 14;
+                ob[21] = st[15];
+                ob[22] = mac(so, st[14], co, st[16]) >> 14;
+            }
+        }
+        ob += 96;
+    }
+}
+
+// second step for object i: its corners in camera space; corners inside all five planes are projected
+dsp call fn @N@_vert(i: u32) {
+    var ob: *dram i32 = @N@_ob;
+    ob += mul16(i, 96);
+    if ob[5] == 0 {
+        return;
+    }
+    let m: *dram i32 = ob[0];
+    let tx = ob[6];
+    let ty = ob[7];
+    let tz = ob[8];
+    let m0 = ob[9];
+    let m2 = ob[10];
+    let m3 = ob[11];
+    let m4 = ob[12];
+    let m5 = ob[13];
+    let m6 = ob[14];
+    let m7 = ob[15];
+    let m8 = ob[16];
+    var v: *dram i32 = m;
+    v += 16;
+    var c: *dram i32 = @N@_vc;
+    c += ob[23] << 5;
+    for k in 0..m[0] {
+        let vx = v[0];
+        let vy = v[1];
+        let vz = v[2];
+        let x = (mac(m0, vx, m2, vz) >> 2) + tx;
+        let y = (mac(m3, vx, m4, vy, m5, vz) >> 2) + ty;
+        let z = (mac(m6, vx, m7, vy, m8, vz) >> 2) + tz;
+        c[0] = x;
+        c[1] = y;
+        c[2] = z;
+        // outside code: 1 near, 2 right, 4 left, 8 top, 16 bottom (the same sums as in the clipping)
+        var code: u32 = 0;
+        if z - @NEAR12@ < 0 {
+            code = 1;
+        }
+        let gx = fxmul(@GX@, z);
+        if gx - x < 0 {
+            code |= 2;
+        }
+        if gx + x < 0 {
+            code |= 4;
+        }
+        let gy = fxmul(@GY@, z);
+        if gy - y < 0 {
+            code |= 8;
+        }
+        if gy + y < 0 {
+            code |= 16;
+        }
+        c[5] = code;
+        if code == 0 {
+            // projection: one division, two products
+            let rz = fxdiv(@RZ@, z);
+            c[3] = @CX@ + fxmul(x, rz);
+            c[4] = @CY@ - fxmul(y, rz);
+        }
+        v += 16;
+        c += 32;
+    }
+}
+
+// third step for object i: faces that look at the camera and are not wholly outside one plane go into the polygon
+// list with their shade and depth; faces with a corner outside keep their corners in camera space for the third step
+dsp call fn @N@_face(i: u32) {
+    let st: *dram i32 = @N@_st;
+    var ob: *dram i32 = @N@_ob;
+    ob += mul16(i, 96);
+    if ob[5] == 0 {
+        return;
+    }
+    let m: *dram i32 = ob[0];
+    var f: *dram i32 = m;
+    f += (m[0] << 4) + 16;
+    var vc: *dram i32 = @N@_vc;
+    vc += ob[23] << 5;
+    for k in 0..m[1] {
+        let cnt = st[18];
+        if mac(f[6], ob[17], f[7], ob[18], f[8], ob[19]) > f[9] && cnt < @FACES@ {
+            let n = f[0];
+            var cor: u32 = 0;
+            var cand: u32 = 31;
+            var zmin: i32 = $7FFFFFFF;
+            var zmax: i32 = 0 - $7FFFFFFF;
+            var o: *dram i32 = @N@_fl;
+            o += mul16(cnt, @REC@);
+            var w: *dram i32 = o;
+            w += 8;
+            var u: *dram i32 = o;
+            u += 48;
+            for j in 0..n {
+                var q: *dram i32 = vc;
+                q += f[2 + j] << 5;
+                let qc = q[5];
+                cor |= qc;
+                cand &= qc;
+                let qz = q[2];
+                if qz < zmin {
+                    zmin = qz;
+                }
+                if qz > zmax {
+                    zmax = qz;
+                }
+                // screen position (when no corner is outside); camera space behind it (for clipping)
+                w[0] = q[3];
+                w[1] = q[4];
+                w += 8;
+                u[0] = q[0];
+                u[1] = q[1];
+                u[2] = qz;
+                u += 12;
+            }
+            if cand == 0 {
+                // flat shading: ambient + diffuse (normal . light, 2.14 x 2.14 >> 20 = 0..256)
+                var dif: i32 = mac(f[6], ob[20], f[7], ob[21], f[8], ob[22]) >> 20;
+                if dif < 0 {
+                    dif = 0;
+                }
+                let amb = st[17];
+                let sh = amb + (mul16(256 - amb, dif) >> 8);
+                let col = f[1];
+                let cr = mul16((col >> 11) & 31, sh) >> 8;
+                let cb = mul16((col >> 6) & 31, sh) >> 8;
+                let cg = mul16(col & 63, sh) >> 8;
+                o[0] = n | (cor << 8);
+                o[1] = (cr << 11) | (cb << 6) | cg;
+                // depth: middle of the nearest and farthest corner, in units
+                var key: i32 = (zmin + zmax) >> 13;
+                if key > 32767 || ob[4] > 255 {
+                    key = 32767;
+                }
+                if key < 0 {
+                    key = 0;
+                }
+                @N@_k[cnt] = ((32767 - key) << 16) | cnt;
+                st[18] = cnt + 1;
+                if cor != 0 {
+                    st[11] = 1;
+                }
+            }
+        }
+        f += 40;
+    }
+}
+
+// fourth step: polygons with a corner outside a plane are clipped (Sutherland-Hodgman, one plane after the other)
+// and projected
+dsp call fn @N@_clip() {
+    var o: *dram i32 = @N@_fl;
+    for i in 0..@N@_st[18] {
+        let cor = o[0] >> 8;
+        if cor != 0 {
+            var nn: u32 = o[0] & 255;
+            var src: *dram i32 = o;
+            src += 48;
+            var dst: *dram i32 = @N@_pa;
+            var which: u32 = 0;
+            var bit: u32 = 1;
+            while bit < 32 && nn >= 3 {
+                if (cor & bit) != 0 {
+                    var g: i32 = @GX@;
+                    var sel: u32 = 0;
+                    if bit >= 8 {
+                        g = @GY@;
+                        sel = 4;
+                    }
+                    var mm: u32 = 0;
+                    var pa: *dram i32 = src;
+                    var da: i32 = 0;
+                    var po: *dram i32 = dst;
+                    // edge from the previous corner to the next; j = 0 only fetches the last corner
+                    for j in 0..(nn + 1) {
+                        var pb: *dram i32 = src;
+                        if j == 0 {
+                            pb += mul16(nn - 1, 12);
+                        } else {
+                            pb += mul16(j - 1, 12);
+                        }
+                        // distance from the plane (inside >= 0)
+                        var pv: *dram i32 = pb;
+                        pv += sel;
+                        var db: i32 = fxmul(g, pb[2]);
+                        if (bit & 20) != 0 {
+                            db += pv[0];
+                        } else {
+                            db -= pv[0];
+                        }
+                        if bit == 1 {
+                            db = pb[2] - @NEAR12@;
+                        }
+                        if j != 0 {
+                            if da >= 0 {
+                                po[0] = pa[0];
+                                po[1] = pa[1];
+                                po[2] = pa[2];
+                                po += 12;
+                                mm += 1;
+                            }
+                            if (da > 0 && db < 0) || (da < 0 && db > 0) {
+                                let t = fxdiv(da, da - db);
+                                for c in 0..3 {
+                                    po[c] = pa[c] + fxmul(pb[c] - pa[c], t);
+                                }
+                                po += 12;
+                                mm += 1;
+                            }
+                        }
+                        pa = pb;
+                        da = db;
+                    }
+                    nn = mm;
+                    // the clipped polygon goes to the free one of the two buffers
+                    src = dst;
+                    dst = @N@_pa;
+                    if which == 0 {
+                        dst = @N@_pb;
+                    }
+                    which ^= 1;
+                }
+                bit <<= 1;
+            }
+            var w: *dram i32 = o;
+            w += 8;
+            for j in 0..nn {
+                let rz = fxdiv(@RZ@, src[2]);
+                w[0] = @CX@ + fxmul(src[0], rz);
+                w[1] = @CY@ - fxmul(src[1], rz);
+                src += 12;
+                w += 8;
+            }
+            if nn < 3 {
+                nn = 0;
+            }
+            o[0] = nn;
+        }
+        o += @REC@;
+    }
+}
+
+// fifth step: sort the list far to near (radix sort, 3 x 5 bits, stable; three passes end in @N@_k2)
+dsp call fn @N@_sort() {
+    let n = @N@_st[18];
+    var src: *dram u32 = @N@_k;
+    var dst: *dram u32 = @N@_k2;
+    var sh: u32 = 16;
+    while sh < 31 {
+        for b in 0..32 {
+            @N@_cnt[b] = 0;
+        }
+        for i in 0..n {
+            let b = (src[i] >> sh) & 31;
+            @N@_cnt[b] = @N@_cnt[b] + 1;
+        }
+        var sum: u32 = 0;
+        for b in 0..32 {
+            let c = @N@_cnt[b];
+            @N@_cnt[b] = sum;
+            sum += c;
+        }
+        for i in 0..n {
+            let e = src[i];
+            let b = (e >> sh) & 31;
+            let at = @N@_cnt[b];
+            dst[at] = e;
+            @N@_cnt[b] = at + 1;
+        }
+        let sw = src;
+        src = dst;
+        dst = sw;
+        sh += 5;
+    }
+}
+
+// last step on Tom: draw the sorted list into image, a polygon as a fan of quads (a triangle as a quad with its last
+// corner twice)
+gpu call fn @N@_paint(image: *dram u32) {
+    let n = @N@_st[18];
+    let src: *dram u32 = @N@_k2;
+    for i in 0..n {
+        var o: *dram i32 = @N@_fl;
+        o += mul16(src[i] & $FFFF, @REC@);
+        let nn = o[0];
+        let col = o[1];
+        let q: *local i32 = @N@_q;
+        q[0] = o[2];
+        q[1] = o[3];
+        // a fan of quads (0, k, k+1, k+2); the last one may repeat its last corner
+        var k: u32 = 1;
+        while k + 1 < nn {
+            var w: *dram i32 = o;
+            w += (k << 3) + 8;
+            q[4] = w[0];
+            q[5] = w[1];
+            q[8] = w[2];
+            q[9] = w[3];
+            if k + 2 < nn {
+                w += 8;
+            }
+            q[12] = w[2];
+            q[13] = w[3];
+            quad(image, @W@, @H@, 16, q, col);
+            k += 2;
+        }
+    }
+    blit_wait();
+}
+
+// the geometry of the picture on Jerry: corners and faces of every object, clipping where needed, sorting
+dsp fn @N@_geo() {
+    @N@_st[10] = 0;
+    @N@_st[11] = 0;
+    let n = @N@_st[19];
+    @N@_setup();
+    for i in 0..n {
+        @N@_vert(i);
+        @N@_face(i);
+    }
+    if @N@_st[11] != 0 {
+        @N@_clip();
+    }
+    @N@_sort();
+}
+
+// the picture: Jerry computes the geometry (Tom waits; the blitter is free), Tom draws the sorted polygons into image
+gpu call fn @N@_draw(image: *dram u32) {
+    start @N@_geo();
+    finish @N@_geo();
+    @N@_paint(image);
+}
+
+//@@lib: embedded where called (not part of the program text)
+// light from direction (x, y, z) (2.14, toward the light, length 16384) and the ambient part 0..256
+gpu fn @N@_light(x: i32, y: i32, z: i32, ambient: i32) {
+    @N@_st[14] = x;
+    @N@_st[15] = y;
+    @N@_st[16] = z;
+    @N@_st[17] = ambient;
+}
+
+// camera at (x, y, z) looking along yaw (0 = +z, 64 = +x) and pitch (64 = straight up); starts a new picture
+gpu fn @N@_look(x: i32, y: i32, z: i32, yaw: u32, pitch: u32) {
+    let st: *dram i32 = @N@_st;
+    st[0] = x;
+    st[1] = y;
+    st[2] = z;
+    st[3] = yaw & 255;
+    st[4] = pitch & 255;
+    st[18] = 0;
+    st[19] = 0;
+}
+
+// a floor (ground, road, water: flat and seen from above) at (x, y, z): its polygons are drawn before all others,
+// so that large ground polygons never cover what stands on them (the painter's algorithm alone cannot know)
+gpu fn @N@_floor(m: *dram i32, x: i32, y: i32, z: i32) {
+    @N@_add(m, x, y, z, 256);
+}
+
+// model m at (x, y, z) turned by yaw (about the y axis) into this picture
+gpu fn @N@_model(m: *dram i32, x: i32, y: i32, z: i32, yaw: u32) {
+    @N@_add(m, x, y, z, yaw & 255);
+}
+
+// an object into the list (w: yaw, or 256 for a floor)
+gpu fn @N@_add(m: *dram i32, x: i32, y: i32, z: i32, w: u32) {
+    let n = @N@_st[19];
+    if n < @OBJECTS@ {
+        var o: *dram i32 = @N@_ob;
+        o += mul16(n, 96);
+        o[0] = m;
+        o[1] = x;
+        o[2] = y;
+        o[3] = z;
+        o[4] = w;
+        @N@_st[19] = n + 1;
+    }
+}

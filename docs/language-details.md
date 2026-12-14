@@ -673,6 +673,57 @@ model: the title (frame buffer) and the last game picture after scrolling right 
 redrawn in all four directions, far layer wrapped, six sprites in sorted order, which differs there from the order
 of their numbers): 76480 of 76480 pixels equal for both.
 
+## 3D camera: `camera`
+
+```
+camera cam: focal 160 [near 16] [faces 512] [vertices 1024] [objects 64];
+```
+
+One camera per program, after the screen. `focal` is the distance of the screen in pixels (160 at 320 pixels wide
+is a 90 degree view), `near` the near plane in units, `faces`, `vertices` and `objects` the most polygons, corners and
+objects per picture (they size the lists in main memory: 96 bytes per face, 32 per corner, 96 per object). The
+declaration brings `cam_light`, `cam_look`, `cam_floor`, `cam_model`, `cam_draw` and the sine table `cam_sin`
+(256 entries, 2.14: 16384 = 1.0) with it; jagcc adds `lib/jc/camera.jc`, which you can read.
+
+Per picture: `cam_look` starts it, `cam_floor` and `cam_model` add objects, `cam_draw(image)` draws into a 16-bit
+image of the screen's size and returns when it is done. Inside:
+
+1. Jerry (a job, `start`/`finish`): per object the turning matrix and the offset in camera space; objects behind the
+   camera or so far away that a corner would not fit into 16 bits are left out. Every corner goes through the MAC
+   chain (three products per coordinate) into camera space (20.12), gets its outside code (near plane, guard band
+   around the screen) and, in front of the near plane, its screen position (one division per corner). A face that
+   looks away (normal against the camera seen from the model, one MAC sum) is dropped. Visible faces get their
+   light (normal against the light, ambient part) and a depth key; a face with a corner outside is clipped
+   (Sutherland-Hodgman, only at the planes it crosses) to up to 9 corners. A radix sort of the keys (3 passes of 5
+   bits) gives the order far to near.
+2. Tom draws the faces in that order with `quad`, polygons with more corners as fans of quads.
+
+Rules from the silicon in the design: the MAC chain multiplies 16 by 16 bits, so corners (within +-16383 in the
+model), the camera seen from the model and the offsets stay in 16 bits (camera space 16 bits); Jerry's code is
+checked for hardware bug 13 (a store right after a division or a multiplication) like all jc code. The guard band
+(clipping only where a corner lies more than one screen beyond the edge) keeps clipping rare and the 16.16 screen
+coordinates of `quad` in range.
+
+The painter's algorithm draws by the middle depth of each face. Large flat ground polygons can then cover what
+stands on them; `cam_floor` puts a model's faces before all others (ground, roads, water). Within one object, keep
+faces convex and avoid long thin polygons beside small ones.
+
+Models (`tools/jagobj.py`): `[0]` corners, `[1]` faces, `[2]` radius, `[3]` 0, four longs per corner (x, y, z, 0),
+ten longs per face (corners 3 or 4, colour rgb16, four corner numbers, normal 2.14, normal times first corner). The
+converter reads `v` and `f` lines of an OBJ file (y up), the colours (`Kd`) of its `.mtl` file, splits polygons with
+more corners and non-flat quads into triangles and scales (`--scale S`, `--fit N`: the largest coordinate becomes N).
+
+Cost (jagrun, `examples/village.jc`: field, 4 houses, 6 trees, about 140 faces of which about 45 visible): 20
+pictures per second (a new picture every 3 fields). Per picture Jerry computes for about 13.5 ms, Tom draws for
+about 23.5 ms and the blitter fills for 12.3 ms; Jerry and Tom overlap only when the program gives Tom other work
+while Jerry computes. RAM: Jerry 6.8 of 8 KB (with a `sound` there is less room), Tom 3.9 of 4 KB with the polygon
+engine and the example's own code; `cam_draw` itself is 154 bytes.
+
+`tools/cam3dcheck.py` builds four scenes (a turned cube, the village from above, the camera close to a house so that
+walls and the field cross the near plane, the camera low over the field) and the last picture of the flight in
+`examples/village.jc`, and compares them pixel by pixel with its own model (`tools/cam3dmodel.py`, the same integer
+steps in Python): 5 pictures, 382400 of 382400 pixels equal, 23 polygons clipped of which 11 at the near plane.
+
 ## A 3D example: `examples/cube.jc`
 
 A cube of six textured quads turns in a double-buffered 320 x 240 screen: Tom rotates the eight corners with a sine

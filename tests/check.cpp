@@ -1957,6 +1957,56 @@ void text_values() {
     } catch (const CompileError& e) {
         CHECK(false, "layers: %s", e.what());
     }
+    // camera: after the screen, one per program, limits; the library comes with it (Jerry computes, Tom draws)
+    for (const char* bad : {"camera c: focal 160;\nscreen s: 320 x 240 rgb16;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\ncamera c: focal 8;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\ncamera c: focal 160 near 0;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\ncamera c: focal 160;\ncamera d: focal 160;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\ncamera c: focal 160 faces 5000;\ngpu fn main() -> u32 { return 0; }\n"}) {
+        try {
+            Unit u = parse("bad.jc", bad);
+            CHECK(false, "camera error not reported: %s", bad);
+        } catch (const CompileError&) {
+        }
+    }
+    try {
+        Unit u = parse("c.jc", "screen s: 320 x 240 rgb16;\ncamera cam: focal 160 near 32 faces 100 vertices 300 objects 8;\n"
+                               "data m: dram i32[4] = { 0, 0, 0, 0 };\n"
+                               "gpu fn main() -> u32 {\n    cam_light(0, 16384, 0, 32);\n    cam_look(0, 100, 0 - 500, 3, 250);\n"
+                               "    cam_floor(m, 0, 0, 0);\n    cam_model(m, 0, 0, 0, 7);\n    cam_draw(s);\n    return 0;\n}\n");
+        bool fl = false, ob = false, geo = false, draw = false;
+        for (const Data& d : u.data) {
+            fl |= d.name == "cam_fl" && d.count == 24 * 100;
+            ob |= d.name == "cam_ob" && d.count == 24 * 8;
+        }
+        for (const Func& f : u.funcs) {
+            geo |= f.name == "cam_geo" && f.cpu == Cpu::Dsp;
+            draw |= f.name == "cam_draw" && f.cpu == Cpu::Gpu && f.call;
+        }
+        CHECK(u.cameras.size() == 1 && u.cameras[0].near == 32 && fl && ob && geo && draw, "camera: data and functions");
+        std::vector<Compiled> fs = compile_auto(u, {});
+        const Build b = make_build(u, fs, {}, "c.jc");
+        CHECK(b.asm_text.find("cam_geo") != std::string::npos && b.asm_text.find("$2000") != std::string::npos,
+              "camera: build (near 32 = $20000 in 20.12)");
+    } catch (const CompileError& e) {
+        CHECK(false, "camera: %s", e.what());
+    }
+    // for loop with an i32 bound from memory: the signed compare must not flip the bound
+    {
+        const char* src = "data n: dram i32[1] = { 5 };\ndata r: dram u32[1];\ngpu fn main() -> u32 {\n    var k: u32 = 0;\n"
+                          "    for i in 0..n[0] {\n        let a = n[0] + 7;\n        let b = a * 3 + i;\n        let c = b ^ a;\n"
+                          "        r[0] = a + b + c;\n        k += 1;\n    }\n    return k;\n}\n";
+        try {
+            Unit u = parse("f.jc", src);
+            std::vector<Compiled> fs;
+            for (const Func& f : u.funcs) fs.push_back(compile_func(u, f, {}));
+            const Build b = make_build(u, fs, {}, "f.jc");
+            CHECK(b.mains.size() == 1 && b.mains[0].ok && b.mains[0].r0 == 5, "for with an i32 bound: %u passes, expected 5",
+                  b.mains.empty() ? 0u : b.mains[0].r0);
+        } catch (const CompileError& e) {
+            CHECK(false, "for with an i32 bound: %s", e.what());
+        }
+    }
     // music player: 1 to 16 music voices and at most `voices`; the commands exist only with `music`
     for (const char* bad : {"sound s: 22050 voices 2 music 3;\ngpu fn main() -> u32 { return 0; }\n",
                             "sound s: 22050 voices 2 music 0;\ngpu fn main() -> u32 { return 0; }\n",

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -185,12 +186,14 @@ public:
                 sound(u);
             } else if (is("layer") || is("tilemap")) {
                 layer(u);
+            } else if (is("camera")) {
+                camera(u);
             } else if (is("struct")) {
                 u.recs.push_back(rec());
             } else if (is("const")) {
                 konst();
             } else {
-                err("expected gpu fn, dsp fn, data, struct, const, screen, layer, tilemap, sound or test");
+                err("expected gpu fn, dsp fn, data, struct, const, screen, layer, tilemap, camera, sound or test");
             }
         }
         for (const auto& [n, _] : hot_)
@@ -727,6 +730,38 @@ private:
 
     // `layer NAME: W x H [depth D] [trans];` and `tilemap NAME: tiles TW x TH [depth D] [trans];` after the screen.
     // Every layer takes four slots in NAME_spr before the sprites (pieces when it wraps in x and y).
+    // `camera NAME: focal F [near N] [faces M] [vertices V] [objects K];` after the screen (16 bits per pixel)
+    void camera(Unit& u) {
+        Camera c;
+        c.line = peek().line;
+        expect("camera");
+        if (u.screens.empty()) err("a camera needs a screen (declared before it)");
+        if (!u.cameras.empty()) err("only one camera per program");
+        c.name = ident();
+        expect(":");
+        expect("focal");
+        if (peek().k != Tok::Num) err("focal length in pixels expected");
+        c.focal = int(next().v);
+        for (;;) {
+            auto num = [&](const char* what) {
+                if (peek().k != Tok::Num) err(std::string(what) + ": a number expected");
+                return int(next().v);
+            };
+            if (accept("near")) c.near = num("near");
+            else if (accept("faces")) c.faces = num("faces");
+            else if (accept("vertices")) c.verts = num("vertices");
+            else if (accept("objects")) c.objects = num("objects");
+            else break;
+        }
+        expect(";");
+        if (c.focal < 16 || c.focal > 1024) err("focal: 16 to 1024 pixels");
+        if (c.near < 1 || c.near > 4096) err("near: 1 to 4096 units");
+        if (c.faces < 1 || c.faces > 4096) err("faces: 1 to 4096 polygons per picture");
+        if (c.verts < 3 || c.verts > 16384) err("vertices: 3 to 16384 corners per picture");
+        if (c.objects < 1 || c.objects > 1024) err("objects: 1 to 1024 per picture");
+        u.cameras.push_back(c);
+    }
+
     void layer(Unit& u) {
         Layer l;
         l.line = peek().line;
@@ -2344,6 +2379,64 @@ std::string tok_text(const std::vector<Tok>& ts, size_t a, size_t b) {
     return s;
 }
 
+// 3D basics in jc, lib/jc/camera.jc, placeholders @..@ from the camera declaration
+const char* camera_lib() {
+    return
+#include "jc_camera.inc"
+        ;
+}
+
+// find `camera NAME: focal F [near N] [faces M] [vertices V] [objects K];` and `screen NAME: W x H` in the token
+// stream and return lib/jc/camera.jc with the values as tokens (empty without a camera or on nonsense: the parser reports it)
+std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
+    auto id = [&](size_t i, const char* s) { return i < ts.size() && ts[i].k == Tok::Id && ts[i].s == s; };
+    auto num = [&](size_t i) { return i < ts.size() && ts[i].k == Tok::Num; };
+    int sw = 0, sh = 0, focal = 0, near = 16, faces = 512, verts = 1024, objects = 64, line = 0;
+    std::string name;
+    for (size_t i = 0; i + 6 < ts.size(); ++i) {
+        if (id(i, "screen") && ts[i + 1].k == Tok::Id && ts[i + 2].s == ":" && num(i + 3) && id(i + 4, "x") && num(i + 5)) {
+            sw = int(ts[i + 3].v);
+            sh = int(ts[i + 5].v);
+        }
+        if (id(i, "camera") && ts[i + 1].k == Tok::Id && ts[i + 2].s == ":" && id(i + 3, "focal") && num(i + 4)) {
+            name = ts[i + 1].s;
+            line = ts[i].line;
+            focal = int(ts[i + 4].v);
+            for (size_t j = i + 5; j + 1 < ts.size() && ts[j].k == Tok::Id && num(j + 1); j += 2) {
+                const int v = int(ts[j + 1].v);
+                if (ts[j].s == "near") near = v;
+                else if (ts[j].s == "faces") faces = v;
+                else if (ts[j].s == "vertices") verts = v;
+                else if (ts[j].s == "objects") objects = v;
+                else break;
+            }
+        }
+    }
+    if (name.empty() || sw < 2 || sh < 2 || focal < 16 || focal > 1024 || near < 1 || near > 4096 || faces < 1 ||
+        faces > 4096 || verts < 3 || verts > 16384 || objects < 1 || objects > 1024)
+        return {};
+    std::string s = camera_lib();
+    std::string sn;
+    for (int k = 0; k < 256; ++k) {
+        if (k) sn += k % 16 ? ", " : ",\n    ";
+        sn += std::to_string(int(std::lround(16384.0 * std::sin(6.283185307179586 * k / 256.0))));
+    }
+    const int64_t gx = (int64_t(sw) << 16) / focal, gy = (int64_t(sh) << 16) / focal;
+    const std::vector<std::pair<std::string, std::string>> sub = {
+        {"@N@", name}, {"@SIN@", sn}, {"@VC@", std::to_string(8 * verts)}, {"@FL@", std::to_string(24 * faces)},
+        {"@FACES@", std::to_string(faces)}, {"@VERTS@", std::to_string(verts)}, {"@OB@", std::to_string(24 * objects)},
+        {"@OBJECTS@", std::to_string(objects)}, {"@REC@", "96"}, {"@NEAR12@", std::to_string(int64_t(near) << 12)},
+        {"@GX@", std::to_string(gx)}, {"@GY@", std::to_string(gy)}, {"@RZ@", std::to_string(int64_t(focal) << 16)},
+        {"@CX@", std::to_string(int64_t(sw / 2) << 16)}, {"@CY@", std::to_string(int64_t(sh / 2) << 16)},
+        {"@W@", std::to_string(sw)}, {"@H@", std::to_string(sh)}};
+    for (const auto& [a, b] : sub)
+        for (size_t i = s.find(a); i != std::string::npos; i = s.find(a, i + b.size())) s.replace(i, a.size(), b);
+    std::vector<Tok> out = lex(s.substr(0, s.find("//@@lib")));
+    out.pop_back();  // end mark
+    for (Tok& t : out) t.line = line;
+    return out;
+}
+
 std::vector<JobSig> job_prepass(std::vector<Tok>& ts, const HotMap& hot) {
     std::vector<std::string> names;
     std::vector<int> first;
@@ -2900,6 +2993,12 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         for (Tok& tk : dt) tk.line = last;
         toks.insert(toks.end() - 1, dt.begin(), dt.end());
     }
+    {
+        // the 3D basics contain jobs for Jerry (start/finish); their text must be in the token stream before
+        // job_prepass. The parser checks the declaration later (camera()); here only the numbers for the placeholders.
+        std::vector<Tok> ct = camera_tokens(toks);
+        if (!ct.empty()) toks.insert(toks.end() - 1, ct.begin(), ct.end());
+    }
     const std::vector<JobSig> jobs = job_prepass(toks, hot);   // start f(...) / finish f()
     if (!jobs.empty()) {
         std::vector<Tok> d = lex(job_decl(jobs));
@@ -3032,6 +3131,17 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
             }
         };
         bool want = false, gouraud = false, tex = false;
+        if (!u.cameras.empty()) {
+            // 3D basics (inserted before parsing, camera_tokens); Tom draws with quad (flat)
+            // look, model, floor, light: embedded, only where called (the part after //@@lib with the same placeholders)
+            std::string s = camera_lib();
+            s = s.substr(s.find("//@@lib"));
+            for (size_t i = s.find("@N@"); i != std::string::npos; i = s.find("@N@", i)) s.replace(i, 3, u.cameras[0].name);
+            for (size_t i = s.find("@OBJECTS@"); i != std::string::npos; i = s.find("@OBJECTS@", i))
+                s.replace(i, 9, std::to_string(u.cameras[0].objects));
+            add_lib(s, "3D camera (" + u.cameras[0].name + "_look, _model, _floor, _light)");
+            want = true;
+        }
         for (const char* n : {"tri", "quad", "tri_gouraud", "quad_gouraud", "tri_tex", "quad_tex"}) {
             const bool c = called(n);
             want |= c;
@@ -3055,6 +3165,22 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         if (called("eeprom_read") || called("eeprom_write") || called("eeprom_busy")) {
             add_lib(eeprom_lib(), "EEPROM access (eeprom_read, eeprom_write, eeprom_busy)");
             u.uses_eeprom = true;
+        }
+    }
+    {
+        // shared overlay loader as soon as there is an overlay (saves about 90 bytes of Tom's RAM per call site)
+        bool ovl = false;
+        for (const Func& f : u.funcs) ovl |= f.overlay;
+        if (ovl) {
+            std::vector<Tok> lt = lex("gpu call fn jc_ovl_load(d: u32, s: u32, c: u32) { __ovl_copy(d, s, c); }\n");
+            for (Tok& tk : lt) tk.line = 0;
+            Unit l;
+            Parser q(std::move(lt), HotMap{});
+            q.unit(l);
+            for (Func& f : l.funcs) {
+                f.line = f.end_line = 1;
+                u.funcs.push_back(std::move(f));
+            }
         }
     }
     if (!u.sounds.empty() || !u.jobs.empty()) {

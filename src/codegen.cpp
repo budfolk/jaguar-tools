@@ -1243,6 +1243,18 @@ private:
             return tempv(q, Type{Type::I32});
         }
         if (n == "blit_copy" || n == "blit_fill" || n == "blit_wait") return blit(n, e);
+        if (n == "__ovl_copy") {
+            // body of jc_ovl_load: copy the overlay image into the overlay area (destination through the write mirror,
+            // count word ready as one line) and wait until it is there
+            if (e.args.size() != 3) err("__ovl_copy(dest, src, count)");
+            const int rd = reg(arg(0)), rs = reg(arg(1)), rc = reg(arg(2));
+            blit_regs(false, rd, rs, rc, -1);
+            blit_wait_code();
+            Val v;
+            v.is_const = true;
+            v.ty.k = Type::Void;
+            return v;
+        }
         if (n == "blit_span" || n == "blit_gouraud" || n == "blit_zspan" || n == "blit_tex" || n == "blit_sprite")
             return blit_g7(n, e);
         if (n == "mac") {
@@ -1644,8 +1656,16 @@ private:
         const int rdst = sym_const("jc_ovl_areaw", "overlay area via the write mirror");
         const int rsrc = sym_const("jc_ovl_" + g.name, "image in DRAM");
         const int rcnt = sym_const("jc_ovlc_" + g.name, "one line, longwords");
-        blit_regs(false, rdst, rsrc, rcnt, -1);
-        blit_wait_code();
+        // one shared loader (a real call, once in Tom's RAM) instead of the blitter instructions at every call site
+        emit(mk(Op::MOVE, rdst, 0));
+        emit(mk(Op::MOVE, rsrc, 1));
+        emit(mk(Op::MOVE, rcnt, 2));
+        Ins c = mk(Op::CALL, -1, -1, int32_t(call_clobber("jc_ovl_load")));
+        c.sym = "jc_ovl_load";
+        c.idx = 3;
+        c.note = "load the overlay";
+        emit(c);
+        mf_.calls.push_back("jc_ovl_load");
         Ins s = mk(Op::STORE, ra, k);
         s.note = "overlay loaded";
         emit(s);
@@ -2254,6 +2274,7 @@ private:
             case Stmt::ExprS:
                 if (s.e && s.e->k == Expr::Call &&
                     (s.e->name == "blit_copy" || s.e->name == "blit_fill" || s.e->name == "blit_wait" ||
+                     s.e->name == "__ovl_copy" ||
                      s.e->name == "blit_span" || s.e->name == "blit_gouraud" || s.e->name == "blit_zspan" ||
                    s.e->name == "blit_tex" || s.e->name == "blit_sprite")) {
                     expr(*s.e);
@@ -2539,6 +2560,10 @@ private:
                 Val ca = a, cb = b;
                 ca.ty = ty;
                 cb.ty = ty;
+                // do not overwrite: in `for i in 0..n` n - 0 is the same register as the counter, and the
+                // signed compare (i32) would otherwise flip the sign bit in the counter itself (2^31 passes)
+                ca.temp = false;
+                cb.temp = false;
                 unrolled = unr;
                 if (unrolled) {
                     const int pre = new_block(), peel = new_block(), half = new_block();
@@ -2598,6 +2623,8 @@ private:
             end = t;
         }
         end.ty = ty;
+        // the bound lives through all passes; the signed compare (i32) must not flip it
+        end.temp = false;
         jreg = loop_reg(body);
         Val iv;
         iv.reg = vi.reg;

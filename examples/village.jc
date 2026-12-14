@@ -1,0 +1,82 @@
+// A village in 3D: the built-in camera (camera, cam_look, cam_model, cam_draw) with own models from OBJ
+// files (examples/house.obj, tree.obj, field.obj, colours in village.mtl; tools/jagobj.py writes village_data.jc).
+// The camera flies once around the village and down to the first house, so close that its walls and the field cross
+// the near plane; then the joypad steers: left/right turn, up/down walk, A/B up and down.
+// Jerry turns and projects the corners (MAC chain), drops faces that look away, clips at the near plane and sorts
+// by depth; Tom draws the polygons far to near into a double-buffered 320 x 240 screen.
+// Build: python tools/jcbuild.py examples/village.jc
+// Run:   jagemu examples/build/village.cof; without a window:
+//        jagrun examples/build/village.cof --frames 900 --shot village.png
+
+screen scr: 320 x 240 rgb16 double;
+camera cam: focal 160;
+import "village_data.jc";
+
+const FLIGHT = 300;          // passes of the flight
+const SKY = $672C672C;       // light blue, twice (rgb16)
+
+// houses and trees: x, z, yaw
+data houses: dram i32[12] = { 0, 300, 20,  -450, 820, 200,  600, 700, 100,  -650, -200, 64 };
+data trees: dram i32[18] = { -520, 120, 0,  470, -160, 30,  250, 1100, 0,  -200, -700, 0,  820, 200, 0,  -900, 500, 0 };
+
+// the whole picture into buffer b, camera at (x, y, z) looking along yaw
+gpu call fn scene(b: u32, x: i32, y: i32, z: i32, yaw: u32) {
+    var p: *dram u32 = scr;
+    if b != 0 {
+        p += 153600;
+    }
+    blit_fill(p, 38400, SKY);
+    cam_look(x, y, z, yaw, 248);
+    cam_floor(field, 0, 0, 300);
+    for i in 0..4 {
+        let k = mul16(i, 3);
+        cam_model(house, houses[k], 0, houses[k + 1], houses[k + 2]);
+    }
+    for i in 0..6 {
+        let k = mul16(i, 3);
+        cam_model(tree, trees[k], 0, trees[k + 1], trees[k + 2]);
+    }
+    cam_draw(p);
+    scr_ctl[0] = b;                 // show this buffer from the next field on
+}
+
+gpu fn main() -> u32 {
+    var n: u32 = 0;
+    var b: u32 = 0;
+    var x: i32 = 0;
+    var y: i32 = 0;
+    var z: i32 = 0;
+    var yaw: u32 = 0;
+    frame {
+        if n < FLIGHT {
+            // around the centre (0, 300), the radius shrinking from 1500 to 603 units, down from 420 to 271
+            let r = 1500 - mul16(n, 3);
+            yaw = n & 255;
+            x = 0 - (imul16(cam_sin[yaw], r) >> 14);
+            z = 300 - (imul16(cam_sin[(yaw + 64) & 255], r) >> 14);
+            y = 420 - (n >> 1);
+            scene(b, x, y, z, yaw);
+            b ^= 1;
+            n += 1;
+        } else {
+            let t = pad(0);
+            if t != 0 {
+                if (t & PAD_LEFT) != 0 { yaw = (yaw - 2) & 255; }
+                if (t & PAD_RIGHT) != 0 { yaw = (yaw + 2) & 255; }
+                if (t & PAD_UP) != 0 {
+                    x += cam_sin[yaw] >> 10;
+                    z += cam_sin[(yaw + 64) & 255] >> 10;
+                }
+                if (t & PAD_DOWN) != 0 {
+                    x -= cam_sin[yaw] >> 10;
+                    z -= cam_sin[(yaw + 64) & 255] >> 10;
+                }
+                if (t & PAD_A) != 0 { y += 8; }
+                if (t & PAD_B) != 0 && y > 40 { y -= 8; }
+                scene(b, x, y, z, yaw);
+                b ^= 1;
+            }
+        }
+    }
+    return 0;
+}

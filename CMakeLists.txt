@@ -34,8 +34,8 @@ add_library(jccore STATIC
   src/harness.cpp
   src/build.cpp src/advise.cpp)
 target_include_directories(jccore PUBLIC src)
-# jc libraries of the compiler (tri/quad, text, EEPROM) as text inside jagcc; regenerated when one of them changes
-foreach(jclib poly text text_font eeprom)
+# jc libraries of the compiler (tri/quad, text, EEPROM, 3D camera) as text inside jagcc; regenerated when one of them changes
+foreach(jclib poly text text_font eeprom camera)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/jc/${jclib}.jc)
   file(READ ${CMAKE_CURRENT_SOURCE_DIR}/lib/jc/${jclib}.jc JC_LIB_TEXT)
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/jc_${jclib}.inc.tmp "R\"JCLIB(${JC_LIB_TEXT})JCLIB\"\n")

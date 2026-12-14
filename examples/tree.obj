@@ -1,0 +1,34 @@
+# tree: own model for the 3D example (tests/village_models.py)
+mtllib village.mtl
+v -18 0 18
+v 18 0 18
+v 18 90 18
+v -18 90 18
+v -18 0 -18
+v 18 0 -18
+v 18 90 -18
+v -18 90 -18
+v 102 80 42
+v 42 80 102
+v -42 80 102
+v -102 80 42
+v -102 80 -42
+v -42 80 -102
+v 42 80 -102
+v 102 80 -42
+v 0 380 0
+usemtl trunk
+f 1 2 3 4
+f 6 5 8 7
+f 5 1 4 8
+f 2 6 7 3
+usemtl leaves
+f 10 9 17
+f 11 10 17
+f 12 11 17
+f 13 12 17
+f 14 13 17
+f 15 14 17
+f 16 15 17
+f 9 16 17
+f 9 10 11 12 13 14 15 16

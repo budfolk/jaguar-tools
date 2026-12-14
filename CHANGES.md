@@ -2,6 +2,13 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261214-1213
+
+- New built-in 3D camera: `camera` with `cam_look`, `cam_model`, `cam_floor`, `cam_light` and `cam_draw`. Jerry transforms with the MAC chain, clips at the near plane and sorts by depth; Tom draws.
+- `jagobj.py` converts OBJ models with their .mtl colours to jc tables. New example `village.jc` with own models: 11 objects, 142 faces, 20 frames per second.
+- `cam3dcheck.py` compares 3D pictures from jagrun pixel by pixel with a reference model.
+- Fixed `for i in 0..n` with a signed bound loaded from memory; overlays now share one loader.
+
 ## 20261214-1104
 
 - Scrolling background layers: `layer` shows an image larger than the screen that wraps in x and y; `tilemap` keeps a ring buffer and redraws only the tile columns and rows that scroll into view. Two layers give parallax.

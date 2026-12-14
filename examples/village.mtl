@@ -1,0 +1,17 @@
+# colours of the 3D example (village.jc)
+newmtl wall
+Kd 0.92 0.84 0.62
+newmtl wall2
+Kd 0.80 0.55 0.40
+newmtl roof
+Kd 0.70 0.18 0.12
+newmtl gable
+Kd 0.85 0.75 0.55
+newmtl trunk
+Kd 0.45 0.28 0.12
+newmtl leaves
+Kd 0.15 0.60 0.18
+newmtl grass
+Kd 0.30 0.62 0.25
+newmtl grass2
+Kd 0.24 0.52 0.20
