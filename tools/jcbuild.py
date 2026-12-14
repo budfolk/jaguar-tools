@@ -100,7 +100,11 @@ def main():
             o = oo
         extra.append(o)
     if a.meter:  # console of the Skunkboard: skunk.s from a Skunkboard library (free licence, not copied into this repository)
-        sk = find([os.environ.get("SKUNK_S"), JAGLAB / "vendor" / "inc" / "skunk.s"], "skunk.s (set $SKUNK_S)")
+        sk = next((Path(c) for c in [os.environ.get("SKUNK_S"), JAGLAB / "vendor" / "inc" / "skunk.s"] if c and Path(c).exists()), None)
+        if sk is None:
+            sys.exit("--meter needs skunk.s, the console code of the Skunkboard tools (it prints the measured cycles on "
+                     "the Jaguar and in jagrun). It is not part of this package: set SKUNK_S to the path of skunk.s from "
+                     "your Skunkboard tools. framecheck.py without --meter needs no skunk.s.")
         so = out / "skunk.o"
         run([asm, "-fb", "-4", "-o", so, sk])
         extra.append(so)

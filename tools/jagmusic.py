@@ -18,7 +18,8 @@ An event is a longword with its kind in the top byte and the voice in bits 0..3:
   2 VOL (volume << 8 | voice)   3 OFF voice   4 TEMPO (samples per tick x 256)   5 END (loop target or $FFFFFF)
   6 PITCH voice, then the step  7 NOTE from a sample offset: like 1, then step and offset << 16
 
-The text format (.jmt), one statement per line, # starts a comment:
+The text format (.jmt), one statement per line, # at the start of a line or after a space starts a comment (C#4
+is a note):
 
   tempo 120                    beats per minute
   rows 4                       rows per beat (default 4)
@@ -127,7 +128,10 @@ class Song:
         self._pinned = False
 
     def end(self, loop_index=None):
-        self.ev.append((5 << 24) | (0xFFFFFF if loop_index is None else loop_index))
+        """END; loop_index is an event index (mark()), table() writes it as a longword index into the whole table,
+        which is what Jerry's player and the model jump to"""
+        self.loop_at = loop_index
+        self.ev.append((5 << 24) | 0xFFFFFF)
 
     def table(self):
         head = 2 + 4 * len(self.inst)
@@ -142,7 +146,10 @@ class Song:
             words += [off, n << 16, (it["loop_start"] << 16) if it["loop"] else 0, (1 if it["loop"] else 0) | 2]
             blobs.append(pad)
             off += len(pad)
-        words += self.ev
+        ev = list(self.ev)
+        if self.loop_at is not None:
+            ev[-1] = (5 << 24) | (start + self.loop_at)   # absolute (start of the events + event index)
+        words += ev
         for b in blobs:
             words += [int.from_bytes(b[i:i + 4], "big") for i in range(0, len(b), 4)]
         return words
@@ -223,7 +230,7 @@ def read_jmt(path, rate):
     loop = None
     cur = None
     for no, raw in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):
-        line = raw.split("#")[0].rstrip()
+        line = re.sub(r"(^|\s)#.*", "", raw).rstrip()   # # after a space or at the start (C#4 is a note)
         if not line.strip():
             continue
         if cur is not None:
@@ -602,6 +609,7 @@ class Player:
         self.master = 256
         self.loop = 1
         self.playing = False
+        self.trace = None   # list: indices of the events read (tests)
 
     def byte_at(self, addr):
         a = addr - self.base
@@ -628,6 +636,8 @@ class Player:
         w = self.w
         i = self.ms[2]
         while True:
+            if self.trace is not None:
+                self.trace.append(i)
             x = w[i]
             tag, chn = x >> 24, x & 15
             v = self.vs[chn] if chn < len(self.vs) else [0] * 8

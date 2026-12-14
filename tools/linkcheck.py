@@ -57,5 +57,25 @@ for name, a, o, want, text in cases:
     else:
         bad += 1
         print(f"WRONG {name}: rc {r.returncode} instead of {want}: {msg.strip()}")
+# duplicate global symbols as in rln: the first definition wins, silent for the same value, else a warning (exit 0)
+(d / "e1.s").write_text("\t.globl int1_en\nint1_en equ $1234\n\t.text\n\tmove.l #int1_en,d0\n\trts\n")
+(d / "e2.s").write_text("\t.globl int1_en\nint1_en equ $1234\n\t.text\n\tmove.l #int1_en,d1\n\trts\n")
+(d / "e3.s").write_text("\t.globl int1_en\n\t.text\nint1_en:\n\tnop\n\trts\n")
+for f in ("e1", "e2", "e3"):
+    subprocess.run([str(ASM), "-fb", str(d / f"{f}.s"), "-o", str(d / f"{f}.o")], check=True, capture_output=True)
+for name, objs, warn in (("same equ twice", ["e1", "e2"], False), ("label and equ", ["e1", "e3"], True)):
+    out = d / "dup.bin"
+    r = subprocess.run([str(LNK), "-n", "-a", "4000", "x", "x", "-o", str(out)] + [str(d / f"{o}.o") for o in objs],
+                       capture_output=True, text=True, timeout=20)
+    res = r.returncode == 0 and ("duplicate symbol int1_en" in r.stderr) == warn and out.read_bytes()[2:6] == b"\x00\x00\x12\x34"
+    if res and RLN.exists():
+        rr = subprocess.run([str(RLN), "-n", "-a", "4000", "x", "x", "-o", str(d / "dup_r.bin")] + [str(d / f"{o}.o") for o in objs],
+                            capture_output=True)
+        res = (d / "dup_r.bin").read_bytes() == out.read_bytes()
+    if res:
+        ok += 1
+    else:
+        bad += 1
+        print(f"WRONG {name}: rc {r.returncode}: {r.stderr.strip()}")
 print(f"linkcheck: {ok} right, {bad} wrong")
 sys.exit(1 if bad else 0)

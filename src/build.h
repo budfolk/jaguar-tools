@@ -31,6 +31,9 @@ struct BuildMain {
     // share of the OP on the bus in a display line, cycles from the start of an iteration (VBL) to the first
     // display line and the duration of the frame; bus times stretch only there
     double op_line = 0, disp_from = 0, disp_len = 0;
+    // GPU cycles from the VBL interrupt until the 68000 has written the list and enabled INT2 (Tom's DRAM accesses
+    // wait until then, the iteration begins after it), without the OP's stretch
+    double vbl68 = 0;
     double op_share = 0;                  // share of the bus that the OP takes over a field (0 to 1)
     uint32_t frame_begin = 0, frame_wait = 0;  // addresses: first instruction of the iteration, first one of the wait
     Cpu cpu = Cpu::Gpu;

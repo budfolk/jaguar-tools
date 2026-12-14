@@ -136,7 +136,12 @@ the end of the pass and draw into the other buffer next. `break` leaves the loop
 the same with the Object Processor's share of the bus, percent of the field time, waits for the bus, blitter time,
 the most expensive source line, and a warning when the slowest pass does not fit. `tools/framecheck.py X.jc`
 measures the same passes in jagrun. The Object Processor's share counts only for the part of a pass that lies
-in display lines (a pass starts with the vertical blank, 7.5 lines before the picture). Against the console (cycles
+in display lines. A pass starts when the 68000 has written the object list in the vertical blank interrupt (until
+then it has the bus before Tom's DRAM accesses): about 1650 cycles without sprites, 216 plus 477 per sprite slot (557
+sorted, 649 scaled); the first display line comes 7.5 lines (12675 cycles) after the interrupt, so with more than
+about 22 slots a pass starts in display lines. There the blitter's time is stretched by the OP's share, and Tom waits
+for the OP at his own DRAM accesses: the OP holds the bus in one block per line, so a pass that loads or stores more
+often than once per block waits for almost the whole block on every line, a sparse one only now and then. Against the console (cycles
 per pass): framelocal in DRAM 1795 predicted, 1793 measured; pad.jc 45201 and 46178 (-2.1 %); sprites.jc
 1579 and 1646 (-4.1 %). While Tom runs, the 68000 of a program with `screen` sleeps in `stop`. The simulator counts fields like the
 vertical blank, so a program that waits on `scr_ctl[1]` or `[2]` and returns gets a prediction as well.
@@ -426,7 +431,8 @@ the converter as volume and pitch events per tick, so Jerry only follows the lis
 `tools/jagmusic.py SONG.jmt -o song.jc --name song` writes the table. The `.jmt` text format describes instruments
 made from simple waves (square with duty, saw, triangle, sine; one-shot noise, kick, snare and hat made by the tool),
 with attack, decay, sustain and release in ms, patterns with one column per voice (`C-4 lead v200`, `off`, `---`), the
-song order and an optional loop point. `.mod` files with 4 to 8 channels are converted with their samples and the
+song order and an optional loop point (`loop NAME`: after the end the song goes on at the first NAME in the order). `#` at the
+start of a line or after a space starts a comment; `C#4` is a note. `.mod` files with 4 to 8 channels are converted with their samples and the
 usual effects (arpeggio, slides, tone portamento, vibrato, sample offset, volume slide and set, pattern break and jump,
 pattern loop and delay, note cut and delay, retrigger, speed and tempo); other effects are named and ignored.
 `--wav OUT.wav` writes what Jerry will play, from the same model the acceptance test uses, so a song can be heard
@@ -756,10 +762,12 @@ scroll at different speeds for parallax; the score is drawn with the blitter onl
 kept in the cartridge EEPROM (word 0, word 1 as its complement for a check). Jerry mixes three 8-bit effects
 (`tools/gen_starfall.py` writes `examples/starfall_data.jc`) and plays the music from `examples/starfall_music.jmt`
 on four more voices; Tom starts the song again when `music_playing()` reports its end.
-Tom's RAM: 3856 of 4048 bytes. Budget per field: 6352 to 6393 cycles predicted (1.4 %), the first pass with the
-image setup and the score drawing 40400. jagrun (framecheck) shows 11485 to 13270 per pass from pass 2 on, about
-45 % more than predicted: the gap lies in the frame model (layers, music, sprites, 68000 in the vertical blank),
-still to be found. Either way a pass takes about 3 % of a field: 60 fps in jagrun and on a console.
+Tom's RAM: 3856 of 4048 bytes. Budget per field: 11033 to 11108 cycles predicted (2.5 %), 6400 without the Object
+Processor's share. jagrun (framecheck) shows 11646 to 13270 per pass from pass 3 on (5 to 16 % more). A pass starts
+only about 21000 cycles after the vertical blank interrupt, when the 68000 has written the 32 object slots, and then
+runs in display lines where the two layers, the frame buffer and the sprites hold the bus for 44 % of each line. The
+rest of the gap: Jerry's music and effects in DRAM and the game state, which grows in jagrun from pass 6 on. Either
+way a pass takes about 3 % of a field: 60 fps in jagrun and on a console.
 
     python tools/jagmusic.py examples/starfall_music.jmt -o examples/starfall_music.jc --name song --rate 16000
     python tools/jcbuild.py examples/starfall.jc

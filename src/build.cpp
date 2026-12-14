@@ -383,20 +383,39 @@ void sprite_widths(const std::vector<StmtP>& ss, SprUse& u) {
 }  // namespace
 
 // Frame budget. Cycles per iteration of `frame` against the time of N fields (NTSC 442780 cycles).
-// Cycles of an iteration with the OP. The iteration begins with the VBL; the OP reads only from the first
-// display line (disp_from cycles later) and only disp_len cycles per field. Bus times (blitter, waiting for the bus),
-// assumed uniform over the iteration, stretch only in the part that lies in display lines, by s / (1 - s) with
-// s = share of the OP in a display line. Measured: fl_auto 1251 (without OP 1250), fl_dram 1793 (1788), both entirely in
-// the blanking interval; pad 46178.
+// Cycles of an iteration with the OP. The OP reads only from the first display line (disp_from cycles after the VBL)
+// and only disp_len cycles per field; the blitter's running time stretches there by s / (1 - s) with s = share of the
+// OP in a display line. Measured: fl_auto 1251 (without OP 1250), fl_dram 1793 (1788), both entirely in the blanking
+// interval; pad 46178.
+// The iteration begins only when the 68000 has written the list in the VBL and enabled INT2 (vbl68; until then the
+// 68000 in its interrupt takes precedence over Tom's loads). The part of it that lies in display lines runs at
+// (1 - s): the 68000 copy is bus bound. Tom's own DRAM accesses in display lines: the OP holds the bus in one block of
+// B = s * 1690 cycles per line; if Tom accesses DRAM more often than every B cycles (gap I = cycles / accesses), he
+// waits for almost the whole block (B - I/2), otherwise only with probability B / I, B / 2 on average. jagrun
+// (starfall, 2 layers, 24 sprites): iteration from 21010 cycles after the VBL, 11500 to 13300 cycles long; the model
+// predicted 6400 before (start at the VBL assumed).
+double frame_start(const BuildMain& bm) {
+    if (bm.vbl68 <= bm.disp_from || bm.op_line <= 0 || bm.op_line >= 1) return bm.vbl68;
+    return bm.disp_from + (bm.vbl68 - bm.disp_from) / (1.0 - bm.op_line);
+}
+
 double frame_with_op(const BuildMain& bm, const FrameStat& f) {
     if (bm.op_line <= 0 || bm.op_line >= 1) return f.cycles;
-    const double stretch = bm.op_line / (1.0 - bm.op_line), field = double(kFieldCycles);
-    auto shown = [&](double t) {  // cycles from 0 to t that lie in display lines
+    const double s = bm.op_line, stretch = s / (1.0 - s), field = double(kFieldCycles);
+    auto shown = [&](double t) {  // cycles from 0 (VBL) to t that lie in display lines
         const double full = std::floor(t / field), rest = t - full * field;
         return full * bm.disp_len + std::clamp(rest - bm.disp_from, 0.0, bm.disp_len);
     };
+    const double off = frame_start(bm);
+    const double acc = double(f.loads + f.stores), blk = s * 1690.0;
+    const double gap = acc > 0 ? f.cycles / acc : 1e9;
+    const double w = gap < blk ? blk - gap / 2 : blk * blk / (2.0 * gap);   // wait per display line
+    const double tom = std::max(0.0, f.cycles - f.blit) * (1690.0 / (1690.0 - std::min(w, 1600.0)) - 1.0);
     double t = f.cycles;
-    for (int k = 0; k < 6 && t > 0; ++k) t = f.cycles + (f.bus + f.blit) * stretch * shown(t) / t;
+    for (int k = 0; k < 8 && t > 0; ++k) {
+        const double frac = (shown(off + t) - shown(off)) / t;
+        t = f.cycles + (f.blit * stretch + tom) * frac;
+    }
     return t;
 }
 
@@ -447,12 +466,17 @@ std::string frame_report(const Unit& u, const BuildMain& bm) {
     }
     std::snprintf(t, sizeof t,
                   "\"With the OP\": the Object Processor holds the bus for %.1f %% of a display line (its cycles of "
-                  "1690), on %d of 262 lines. A pass starts with the vertical blank, %.0f cycles before the first "
-                  "display line; the blitter's running time and Tom's waits for the bus are stretched by that share "
-                  "only in the part of the pass that lies in display lines. Not in the prediction: the 68000 in the "
-                  "vertical blank.\n"
+                  "1690), on %d of 262 lines. The first display line comes %.0f cycles after the vertical blank "
+                  "interrupt; a pass starts when the 68000 has written the object list there (%.0f cycles after it, "
+                  "until then Tom's DRAM accesses wait). In display lines the blitter's running time is stretched by "
+                  "that share and Tom waits for the OP at his DRAM accesses (%.0f per line at this pass's access "
+                  "rate). Not in the prediction: Jerry's and the 68000's other bus traffic.\n"
                   "Check in jagrun: pass starts at $%X, waiting starts at $%X (symbols jc_frame_begin, jc_frame_wait).\n",
-                  bm.op_line * 100.0, u.screens[0].h, bm.disp_from, bm.frame_begin, bm.frame_wait);
+                  bm.op_line * 100.0, u.screens[0].h, bm.disp_from, frame_start(bm), [&] {
+                      const double acc = double(w.loads + w.stores), blk = bm.op_line * 1690.0;
+                      const double gap = acc > 0 ? w.cycles / acc : 1e9;
+                      return gap < blk ? blk - gap / 2 : blk * blk / (2.0 * gap);
+                  }(), bm.frame_begin, bm.frame_wait);
     m << t;
     return m.str();
 }
@@ -841,6 +865,14 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
                 bm.op_share = bm.op_line * scr->h / 262.0;
                 bm.disp_from = 15 * 845.0;  // VI lies 15 half lines before VDB (video_geo)
                 bm.disp_len = scr->h * 1690.0;
+                // 68000 in the VBL until INT2 (jagrun, which models the measured 68000 accesses: long read 40.9, write
+                // 45.0 cycles): 1652 cycles without sprites, with slots 216 + 477 per slot (6 reads, 4 writes, 11
+                // instruction words), sorted 80 more per slot (move.l (a3)+ and lea), scaled 172 more (two more
+                // longwords, derived). Calibrated: sprites.jc 8 slots 5684, starfall 32 slots 17130 (layers not
+                // shown), scroll.jc 14 sorted 9674.
+                bm.vbl68 = 1652.0;
+                if (scr->slots())
+                    bm.vbl68 += 216.0 + scr->slots() * (477.0 + (scr->sorted ? 80.0 : 0.0) + (scr->scaled ? 172.0 : 0.0));
                 for (const Line& l : p.lines) {
                     if (l.k != Line::K::Ins) continue;
                     if (!bm.frame_begin && l.ins.line == u.frame_begin_line) bm.frame_begin = l.addr;

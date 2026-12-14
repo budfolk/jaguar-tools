@@ -171,12 +171,23 @@ int main(int argc, char** argv) {
       default: return v;
     }
   };
+  // duplicate global symbols as in rln: the first definition wins (rln -w: "Duplicate symbol X: a.o used, b.o
+  // discarded"). Silent for the same value (an equ from the same include file in several objects), else a warning.
   std::map<std::string, uint32_t> globals;
+  std::map<std::string, std::string> owner;
   for (auto& o : objs)
     for (auto& s : o.syms)
       if ((s.type & 1) && (s.type & 0x1E)) {
-        if (globals.count(s.n)) { fprintf(stderr, "jaglink: multiple definition of %s\n", s.n.c_str()); return 1; }
-        globals[s.n] = symaddr(o, s.type, s.val);
+        const uint32_t v = symaddr(o, s.type, s.val);
+        auto it = globals.find(s.n);
+        if (it != globals.end()) {
+          if (it->second != v)
+            fprintf(stderr, "jaglink: warning: duplicate symbol %s: %s used ($%X), %s discarded ($%X), as rln does\n",
+                    s.n.c_str(), owner[s.n].c_str(), it->second, o.name.c_str(), v);
+          continue;
+        }
+        globals[s.n] = v;
+        owner[s.n] = o.name;
       }
 
   int errs = 0;

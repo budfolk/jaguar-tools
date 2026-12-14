@@ -104,6 +104,13 @@ def make_mod():
     return bytes(h) + b"".join(pats) + sq + ramp
 
 
+def _mod_file(work):
+    work.mkdir(parents=True, exist_ok=True)
+    mod = work / "check.mod"
+    mod.write_bytes(make_mod())
+    return mod
+
+
 def find_jagrun():
     for c in [os.environ.get("JAGRUN"), HERE.parent / "bin" / "jagrun.exe", HERE.parent / "bin" / "jagrun",
               HERE.parent / "build" / "release" / "jagrun.exe", HERE.parent / "build" / "release" / "jagrun"]:
@@ -134,6 +141,46 @@ def build_and_run(work):
     if r.returncode or not wav.exists():
         sys.exit("musiccheck: jagrun failed\n" + r.stdout + r.stderr)
     return data, wav
+
+
+def check_sharp(work):
+    """`C#4` is a note, `#` after a space a comment (a song with both in one line)"""
+    work.mkdir(parents=True, exist_ok=True)
+    src = work / "sharp.jmt"
+    src.write_text("tempo 120  # beats\ninstrument lead square vol=90\npattern a\n  C#4 lead  # a comment\n  ---\nend\n"
+                   "song a\n", encoding="utf-8")
+    song = read_jmt(src, 22050)
+    notes = [song.ev[i + 1] for i, x in enumerate(song.ev) if x >> 24 == 1]
+    want = int(277.1826 * 64 / song.rate * 65536)
+    if len(notes) != 1 or abs(notes[0] - want) > 64:
+        sys.exit(f"sharp.jmt: C#4 not read as a note ({notes}, expected about {want})")
+    print("sharp.jmt: C#4 is a note, # after a space a comment")
+
+
+def check_loop(name, song):
+    """a song with `loop`, played by the model past its end twice: the END must jump to the loop target as a longword
+    index into the table (behind the instruments), and what follows must be the same events as the first time"""
+    w = song.table()
+    start = w[0]
+    end = next(i for i in range(start, len(w)) if w[i] >> 24 == 5 and (i - start) == len(song.ev) - 1)
+    target = w[end] & 0xFFFFFF
+    if target == 0xFFFFFF:
+        sys.exit(f"{name}: the song has no loop")
+    if not start <= target < end:
+        sys.exit(f"{name}: loop target {target} is not an event (events {start}..{end})")
+    p = Player(w, 4, 4, B)
+    p.trace = []
+    p.play()
+    while p.trace.count(end) < 2 and p.playing and len(p.trace) < 2000000:
+        p.block()
+    if p.trace.count(end) < 2:
+        sys.exit(f"{name}: the model did not reach the end of the song twice")
+    k = p.trace.index(end)
+    after = p.trace[k + 1:]
+    first = p.trace[p.trace.index(target):k + 1]
+    if after[:len(first)] != first:
+        sys.exit(f"{name}: after the loop the player reads other events than the first time")
+    print(f"{name}: loop jumps to longword {target} (event {target - start}), {len(first)} events repeat")
 
 
 def check_mod(work):
@@ -194,6 +241,9 @@ def main():
         data, wav = Path(args[0]), Path(args[1])
     else:
         work = Path(args[1]) if len(args) == 2 and args[0] == "--work" else Path(tempfile.mkdtemp(prefix="musiccheck"))
+        check_sharp(work)
+        check_loop("music_song.jmt", read_jmt(EX / "music_song.jmt", 22050))
+        check_loop("module", read_mod(_mod_file(work), 22050))
         check_mod(work)
         data, wav = build_and_run(work)
     tab = table(data.read_text(encoding="utf-8"))

@@ -2,6 +2,13 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261214-1347
+
+- Music: a song with `loop` now jumps back to the right event. It used to jump into the instrument headers; this also affected .mod files and the example song.
+- .jmt: `C#4` is a note; `#` starts a comment only at the start of a line or after a space.
+- Frame budget: the prediction now includes the 68000 writing the object list in the vertical blank and Tom waiting for the Object Processor in display lines. For a game with two layers it now lies within 5 to 16 % of jagrun, instead of 45 to 52 % below.
+- jaglink accepts duplicate global symbols as rln does: the first definition wins, with a warning when the values differ. `--meter` explains how to provide skunk.s.
+
 ## 20261214-1236
 
 - jagcc costs blits into the CLUT and the line buffer as measured on the console: 7.15 cycles per phrase in, 11.24 out, transparent copies 15.3.
