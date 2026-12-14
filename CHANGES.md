@@ -4,9 +4,10 @@ What changed in each version of the tools package, newest first. Every program s
 
 ## 20261214-0041
 
-- jc: text and numbers on screen with `text`, `num` and `hex`, a built-in font and string literals.
-- jc: game saves in the cartridge EEPROM with `eeprom_read`, `eeprom_write` and `eeprom_busy`.
-- jc: sprites with 1- to 8-bit colour tables (`sprite_clut`, `palette`) and scaling (`sprite_scale`). New example `sprite_kinds.jc`.
+- jc: `text()`, `num()` and `hex()` draw with a built-in 6 x 8 font; string literals `"..."` in jc programs.
+- jc: `eeprom_read()`, `eeprom_write()` and `eeprom_busy()` save up to 64 words in the cartridge EEPROM; only changed words are written back.
+- jc: `sprite_clut()` for 1, 2, 4 and 8-bit sprites through the colour table, `palette()`, and scaled sprites with `sprites N scaled` and `sprite_scale()`.
+- New examples `text.jc`, `eeprom.jc` and `sprite_kinds.jc`; the starfall example shows its score with `num()`.
 
 ## 20261213-2347
 
