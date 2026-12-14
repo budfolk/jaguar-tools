@@ -1,15 +1,20 @@
 // Starfall: a small 2D game written only in jc, no 68000 code of our own. Rocks fall from the sky, the
 // ship at the bottom moves with the pad and shoots with A. A rock that is hit breaks (one point), a rock that reaches
 // the ship costs a life; after three lives the game starts again. Tom runs the game in `frame`, the ship, shots and
-// rocks are Object Processor sprites, the score is drawn into the frame buffer with num() only when it
-// changes, and Jerry mixes the sound effects (8-bit clips) on its own.
-// Build: python tools/jcbuild.py examples/starfall.jc
+// rocks are Object Processor sprites, two star layers drift down at different speeds (parallax), the score and the
+// best score are drawn into the frame buffer with num() only when they change, the best score is kept in the
+// cartridge EEPROM, and Jerry plays the music and mixes the sound effects (8-bit clips) on its own.
+// Build: python tools/jagmusic.py examples/starfall_music.jmt -o examples/starfall_music.jc --name song --rate 16000
+//        python tools/jcbuild.py examples/starfall.jc
 // Play:  jagemu examples/build/starfall.cof (arrows, Z = A); test run without a window:
 //        jagrun examples/build/starfall.cof --frames 900 --pad 30:a+left,200:a+right,400:a,600:none --shot-every 300 sf
 import "starfall_data.jc";
+import "starfall_music.jc";
 
 screen scr: 320 x 240 rgb16 sprites 24;
-sound sfx: 16000 voices 3;
+layer far: 320 x 256 depth 8 trans;      // slow, dim stars in front of the frame buffer (pixel 0 lets it through)
+layer near: 320 x 256 depth 8 trans;     // faster, brighter stars in front of the far ones
+sound sfx: 16000 voices 7 music 4;       // voices 0..3 play the song, 4..6 the effects
 
 const SHIP = 0;          // sprite numbers: 0 ship, 1..3 shots, 4..19 rocks
 const SHOTS = 3;
@@ -18,15 +23,18 @@ const SHIP_Y = 216;
 
 struct Rock { x: i32, y4: i32, v: i32, on: u32 }   // y in quarter pixels, v quarter pixels per field
 struct Shot { x: i32, y: i32, on: u32 }
-data rock: local Rock[16];
-data shot: local Shot[3];
+data rock: dram Rock[16];  // in DRAM: Tom's 4 KB hold the code
+data shot: dram Shot[3];
 // state: [0] ship x, [1] score, [2] lives, [3] random, [4] shot cooldown, [5] pad of the last field, [6] game over timer,
-// [7] score shown on screen, [8] next rock in fields, [9] fields played
-data st: local u32[10];
+// [7] score shown on screen, [8] next rock in fields, [9] fields played, [10] best score
+data st: local u32[11];
 data img: dram u32[512];   // ship 16 x 16 (128 longwords), rock 16 x 16 (128), rock 2 (128), shot 4 x 8 (16)
 // half width of each row from the centre of a 16-pixel image (0 = empty row)
 data ship_w: dram u32[16] = { 1, 1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7, 8, 8, 5, 3 };
 data rock_w: dram u32[16] = { 0, 3, 5, 6, 7, 7, 8, 8, 8, 8, 7, 7, 6, 5, 3, 0 };
+data far_img: dram u32[20480];   // 320 x 256 pixels of 8 bits for each star layer
+data near_img: dram u32[20480];
+data star_pal: dram u32[4] = { 0, $4208, $8C71, $FFFF };   // colour table: see-through, dim, mid, bright
 
 const BG = $0000;          // black (rgb16: red 15..11, blue 10..6, green 5..0)
 const C_SHIP = $07FF;      // cyan
@@ -34,6 +42,7 @@ const C_ROCK = $A118;      // brown
 const C_ROCK2 = $70D0;     // dark brown
 const C_SHOT = $F83F;      // yellow (red and green)
 const C_SCORE = $FFFF;
+const C_BEST = $F83F;
 const C_LIFE = $F800;
 
 gpu call fn rnd() -> u32 {      // xorshift32
@@ -63,10 +72,22 @@ gpu call fn rect(x: u32, y: u32, w: u32, h: u32, c: u32) {
     for r in 0..h { blit_span(scr, 320, 16, x, y + r, w, c); }
 }
 
-// score (five digits, built-in font) and lives; an overlay: drawn only when they change, the code waits in DRAM
+// score and best score (five digits each, built-in font) and lives; an overlay: drawn only when they change, the code
+// waits in DRAM. One num() in a loop: each call site of num() takes about 300 bytes of Tom's RAM.
 gpu overlay fn show_score() {
     rect(8, 6, 120, 16, BG);
-    num(scr, 320, 16, 8, 8, st[1], 5, C_SCORE);
+    rect(252, 6, 30, 16, BG);
+    for k in 0..2 {
+        var x: u32 = 8;
+        var v: u32 = st[1];
+        var c: u32 = C_SCORE;
+        if k == 1 {
+            x = 252;
+            v = st[10];
+            c = C_BEST;
+        }
+        num(scr, 320, 16, x, 8, v, 5, c);
+    }
     for k in 0..3 {                      // lives as red boxes
         var c: u32 = BG;
         if k < st[2] { c = C_LIFE; }
@@ -91,8 +112,31 @@ gpu call fn snd(v: u32, smp: *dram u32, len: u32, vol: u32) {
     play8(v, smp, len, $10000, vol);
 }
 
-// spawning, shots and rocks with their hits; an overlay so that Tom's 4 KB hold the rest
-gpu overlay fn world(x: i32) {
+// the ship moves with the pad and shoots with A (t: buttons held, fresh: pressed in this field)
+gpu overlay fn steer(t: u32, fresh: u32) {
+    var x: i32 = st[0];
+    if (t & PAD_LEFT) != 0 { x -= 3; }
+    if (t & PAD_RIGHT) != 0 { x += 3; }
+    if x < 0 { x = 0; }
+    if x > 304 { x = 304; }
+    st[0] = x;
+    if st[4] != 0 { st[4] -= 1; }
+    if (fresh & PAD_A) != 0 && st[4] == 0 {
+        for i in 0..SHOTS {
+            if shot[i].on == 0 {
+                shot[i].on = 1;
+                shot[i].x = x + 6;
+                shot[i].y = SHIP_Y - 8;
+                st[4] = 6;
+                snd(4, snd_shot, SND_SHOT_LEN, 200);
+                break;
+            }
+        }
+    }
+}
+
+// spawning and shots; overlays so that Tom's 4 KB hold the rest
+gpu overlay fn spawn() {
     // new rock
     st[8] -= 1;
     if st[8] == 0 {
@@ -116,7 +160,11 @@ gpu overlay fn world(x: i32) {
             if shot[i].y < -8 { shot[i].on = 0; }
         }
     }
-    // rocks fall, hit shots or the ship
+}
+
+// rocks fall, hit shots or the ship; at the end of a game a new best score goes into the EEPROM (words 0 and 1:
+// the score and its complement as a check; the 68000 writes changed words to the chip in the vertical blank)
+gpu overlay fn fall(x: i32) {
     for i in 0..ROCKS {
         if rock[i].on != 0 {
             rock[i].y4 += rock[i].v;
@@ -131,7 +179,7 @@ gpu overlay fn world(x: i32) {
                         rock[i].on = 0;
                         shot[k].on = 0;
                         st[1] += 1;
-                        snd(1, snd_boom, SND_BOOM_LEN, 180);
+                        snd(5, snd_boom, SND_BOOM_LEN, 180);
                     }
                 }
             }
@@ -141,9 +189,16 @@ gpu overlay fn world(x: i32) {
                 if sx > -13 && sx < 13 && sy > -13 && sy < 13 {
                     rock[i].on = 0;
                     st[2] -= 1;
-                    snd(2, snd_crash, SND_CRASH_LEN, 230);
+                    snd(6, snd_crash, SND_CRASH_LEN, 230);
                     st[7] = 99999;   // redraw lives
-                    if st[2] == 0 { st[6] = 180; }
+                    if st[2] == 0 {
+                        st[6] = 180;
+                        if st[1] > st[10] && st[1] <= $FFFF {
+                            st[10] = st[1];
+                            eeprom_write(0, st[1]);
+                            eeprom_write(1, st[1] ^ $FFFF);
+                        }
+                    }
                 }
             }
         }
@@ -185,7 +240,8 @@ gpu overlay fn draw() {
     }
 }
 
-// images and stars, once at the start; an overlay so that its code does not take Tom's RAM during the game
+// images and the best score, once at the start; an overlay so that its code does not take Tom's RAM during
+// the game
 gpu overlay fn setup() {
     blit_fill(scr, 38400, 0);
     blit_wait();
@@ -203,14 +259,29 @@ gpu overlay fn setup() {
     }
     for k in 0..16 { p[k] = (C_SHOT << 16) | C_SHOT; }
     st[3] = $1234567;                    // seed of rnd()
-    for k in 0..40 {                     // a few stars, drawn once
+    text(scr, 320, 16, 236, 8, "HI", C_BEST);
+    st[10] = eeprom_read(0);             // best score; a fresh EEPROM holds $FFFF, its check word fails
+    if (st[10] ^ eeprom_read(1)) != $FFFF { st[10] = 0; }
+}
+
+// the two star layers: single pixels of 8 bits, each value a colour table entry (0 lets the layers behind through)
+gpu overlay fn stars() {
+    palette(star_pal, 0, 4);
+    for k in 0..150 {                    // 100 dim and mid stars far away, 50 bright ones near
         let s = rnd();
-        rect((s >> 8) & 255, 30 + ((s >> 20) & 127), 1, 1, $C630);            // grey
+        var q: *dram u32 = far_img;
+        var c: u32 = 1 + ((s >> 20) & 1);
+        if k >= 100 {
+            q = near_img;
+            c = 3;
+        }
+        blit_span(q, 320, 8, mul16(s & 255, 320) >> 8, (s >> 8) & 255, 1, c);
     }
 }
 
 gpu fn main() -> u32 {
     setup();
+    stars();
     st[6] = 1;                           // the first pass starts the game (one call site of new_game)
     frame {
         let t = pad(0);
@@ -221,31 +292,15 @@ gpu fn main() -> u32 {
             st[6] -= 1;
             if st[6] == 0 { new_game(); }
         } else {
-            // ship
-            var x: i32 = st[0];
-            if (t & PAD_LEFT) != 0 { x -= 3; }
-            if (t & PAD_RIGHT) != 0 { x += 3; }
-            if x < 0 { x = 0; }
-            if x > 304 { x = 304; }
-            st[0] = x;
-            // shoot
-            if st[4] != 0 { st[4] -= 1; }
-            if (fresh & PAD_A) != 0 && st[4] == 0 {
-                for i in 0..SHOTS {
-                    if shot[i].on == 0 {
-                        shot[i].on = 1;
-                        shot[i].x = x + 6;
-                        shot[i].y = SHIP_Y - 8;
-                        st[4] = 6;
-                        snd(0, snd_shot, SND_SHOT_LEN, 200);
-                        break;
-                    }
-                }
-            }
-            world(x);
+            steer(t, fresh);
+            spawn();
+            fall(st[0]);
         }
         draw();
         if st[7] != st[1] { show_score(); }
+        far_show(far_img, 0, 0 - (st[9] >> 2));     // parallax: far stars a pixel every 4 fields,
+        near_show(near_img, 0, 0 - st[9]);          // near stars a pixel every field
+        if music_playing() == 0 { music_play(song); }   // at the start and when the song has ended
         if (t & PAD_OPTION) != 0 { break; }
     }
     return st[1];

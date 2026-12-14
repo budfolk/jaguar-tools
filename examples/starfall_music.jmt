@@ -1,0 +1,122 @@
+# Starfall: the background music, made for this example. Four voices: lead, bass, drums, echo.
+# python tools/jagmusic.py examples/starfall_music.jmt -o examples/starfall_music.jc --name song --rate 16000
+tempo 132
+rows 4
+ticks 6
+instrument lead  square duty=0.5 vol=50 attack=3 decay=150 sustain=40 release=80
+instrument bass  saw vol=65 decay=120 sustain=50 release=40
+instrument kick  kick vol=125 len=180
+instrument snare snare vol=90 len=150
+instrument hat   hat vol=45 len=35
+instrument echo  triangle vol=70 attack=10 decay=250 sustain=30 release=150
+
+pattern e
+  E-5 lead | E-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | ---
+  G-5 lead | E-3 bass | C-6 hat   | ---
+  ---      | ---      | ---       | E-4 echo
+  B-5 lead | E-2 bass | C-4 snare | ---
+  ---      | ---      | ---       | G-4 echo
+  G-5 lead | E-3 bass | C-6 hat   | ---
+  E-5 lead | ---      | ---       | B-4 echo
+  ---      | E-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | G-4 echo
+  D-5 lead | E-3 bass | C-4 kick  | E-4 echo
+  ---      | ---      | ---       | ---
+  E-5 lead | E-2 bass | C-4 snare | ---
+  ---      | ---      | ---       | D-4 echo
+  ---      | E-3 bass | C-6 hat   | ---
+  ---      | ---      | ---       | E-4 echo
+end
+pattern c
+  E-5 lead | C-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | ---
+  G-5 lead | C-3 bass | C-6 hat   | ---
+  ---      | ---      | ---       | E-4 echo
+  C-6 lead | C-2 bass | C-4 snare | ---
+  ---      | ---      | ---       | G-4 echo
+  B-5 lead | C-3 bass | C-6 hat   | ---
+  G-5 lead | ---      | ---       | C-5 echo
+  ---      | C-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | B-4 echo
+  E-5 lead | C-3 bass | C-4 kick  | G-4 echo
+  ---      | ---      | ---       | ---
+  G-5 lead | C-2 bass | C-4 snare | ---
+  ---      | ---      | ---       | E-4 echo
+  ---      | C-3 bass | C-6 hat   | ---
+  ---      | ---      | ---       | G-4 echo
+end
+pattern d
+  Gb5 lead | D-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | B-4 echo
+  A-5 lead | D-3 bass | C-6 hat   | ---
+  ---      | ---      | ---       | Gb4 echo
+  D-6 lead | D-2 bass | C-4 snare | ---
+  ---      | ---      | ---       | A-4 echo
+  C-6 lead | D-3 bass | C-6 hat   | ---
+  A-5 lead | ---      | ---       | D-5 echo
+  ---      | D-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | C-5 echo
+  Gb5 lead | D-3 bass | C-4 kick  | A-4 echo
+  ---      | ---      | ---       | ---
+  A-5 lead | D-2 bass | C-4 snare | ---
+  ---      | ---      | ---       | Gb4 echo
+  B-5 lead | D-3 bass | C-6 hat   | ---
+  ---      | ---      | ---       | A-4 echo
+end
+pattern b
+  B-5 lead | B-1 bass | C-4 kick  | ---
+  ---      | ---      | ---       | ---
+  ---      | B-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | B-4 echo
+  A-5 lead | B-1 bass | C-4 snare | ---
+  ---      | ---      | ---       | ---
+  Gb5 lead | B-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | A-4 echo
+  Eb5 lead | B-1 bass | C-4 kick  | ---
+  ---      | ---      | ---       | Gb4 echo
+  ---      | B-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | Eb4 echo
+  off      | B-1 bass | C-4 snare | ---
+  ---      | ---      | ---       | ---
+  ---      | B-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | ---
+end
+pattern a
+  C-6 lead | A-1 bass | C-4 kick  | ---
+  ---      | ---      | ---       | E-5 echo
+  B-5 lead | A-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | C-5 echo
+  A-5 lead | A-1 bass | C-4 snare | ---
+  ---      | ---      | ---       | B-4 echo
+  E-5 lead | A-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | A-4 echo
+  A-5 lead | A-1 bass | C-4 kick  | ---
+  ---      | ---      | ---       | E-4 echo
+  B-5 lead | A-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | A-4 echo
+  C-6 lead | A-1 bass | C-4 snare | ---
+  ---      | ---      | ---       | B-4 echo
+  E-6 lead | A-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | C-5 echo
+end
+pattern g
+  D-6 lead | G-1 bass | C-4 kick  | ---
+  ---      | ---      | ---       | ---
+  B-5 lead | G-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | D-5 echo
+  G-5 lead | G-1 bass | C-4 snare | ---
+  ---      | ---      | ---       | B-4 echo
+  D-5 lead | G-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | G-4 echo
+  G-5 lead | G-1 bass | C-4 kick  | ---
+  ---      | ---      | ---       | D-4 echo
+  A-5 lead | G-2 bass | C-4 kick  | ---
+  ---      | ---      | ---       | G-4 echo
+  B-5 lead | G-1 bass | C-4 snare | ---
+  ---      | ---      | ---       | A-4 echo
+  ---      | G-2 bass | C-6 hat   | ---
+  ---      | ---      | ---       | B-4 echo
+end
+
+song e c d b e c d b a g a b

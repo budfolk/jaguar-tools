@@ -747,15 +747,20 @@ Tom's 4 KB (4008 of 4048 bytes used). Per field: 233 000 to 295 000 cycles in ja
 
 ## A whole game: `examples/starfall.jc`
 
-A small shooter written only in jc: rocks fall, the ship shoots with A, three lives, score with `num`.
-It shows how the parts fit in Tom's 4 KB: `frame` with the ship and input in `main`, the world update (`world`), the
-sprite output (`draw`), the score drawing (`show_score`) and the image setup (`setup`) as `gpu overlay fn`, which
-the blitter loads from DRAM when they are called. Ship, shots and rocks are 20 Object Processor sprites; the score
-is drawn with the blitter only
-when it changes; Jerry mixes three 8-bit effects (`tools/gen_starfall.py` writes `examples/starfall_data.jc`).
-Budget per field: 4101 cycles predicted (0.9 %), the first pass with the score drawing 20024. jagrun (framecheck)
-shows 4860 to 5049 per field, 16 % more than predicted; older versions of starfall show the same, so the gap lies in
-the frame model (sprites, 68000 in the vertical blank), not in the text: still to be found.
+A small shooter written only in jc: rocks fall, the ship shoots with A, three lives, score and best score with `num`.
+It shows how the parts fit in Tom's 4 KB: `frame` in `main`, and the steering (`steer`), new rocks and shots
+(`spawn`), the world update (`fall`), the sprite output (`draw`), the score drawing (`show_score`), the image setup
+(`setup`) and the star layers (`stars`) as `gpu overlay fn`, which the blitter loads from DRAM when they are called;
+the rock and shot tables lie in DRAM. Ship, shots and rocks are 20 Object Processor sprites; two `layer`s of stars
+scroll at different speeds for parallax; the score is drawn with the blitter only when it changes. The best score is
+kept in the cartridge EEPROM (word 0, word 1 as its complement for a check). Jerry mixes three 8-bit effects
+(`tools/gen_starfall.py` writes `examples/starfall_data.jc`) and plays the music from `examples/starfall_music.jmt`
+on four more voices; Tom starts the song again when `music_playing()` reports its end.
+Tom's RAM: 3856 of 4048 bytes. Budget per field: 6352 to 6393 cycles predicted (1.4 %), the first pass with the
+image setup and the score drawing 40400. jagrun (framecheck) shows 11485 to 13270 per pass from pass 2 on, about
+45 % more than predicted: the gap lies in the frame model (layers, music, sprites, 68000 in the vertical blank),
+still to be found. Either way a pass takes about 3 % of a field: 60 fps in jagrun and on a console.
 
+    python tools/jagmusic.py examples/starfall_music.jmt -o examples/starfall_music.jc --name song --rate 16000
     python tools/jcbuild.py examples/starfall.jc
     jagrun examples/build/starfall.cof --frames 900 --pad 30:a+left,34:left,38:a,42:none --shot-every 300 sf
