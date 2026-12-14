@@ -1,0 +1,37 @@
+// Music example: Jerry plays a four-voice song (examples/music_song.jmt, made for these tools) next to two voices for
+// sound effects. Tom starts the song, plays an effect every two seconds, speeds the song up after a while and fades
+// it out at the end. Build: python tools/jagmusic.py examples/music_song.jmt -o examples/music_data.jc --name tune
+// python tools/jcbuild.py examples/music.jc, then jagrun examples/build/music.cof --frames 900 --wav music.wav
+import "music_data.jc";
+
+sound snd: 22050 voices 6 music 4;            // voices 0..3 play the song, 4 and 5 are free for effects
+
+data blip: dram i32[64];
+
+gpu fn wait_blocks(n: u32) {
+    let t = snd_blocks[0];
+    while snd_blocks[0] - t < n { }
+}
+
+gpu fn main() -> u32 {
+    for i in 0..64 {                          // a short square blip for the effect voice
+        var v: i32 = 6000;
+        if (i & 8) != 0 { v = -6000; }
+        blip[i] = v;
+    }
+    music_play(tune);
+    var n: u32 = 0;
+    for k in 0..6 {
+        wait_blocks(680);                     // about two seconds (64 samples per block)
+        play(4 + (k & 1), blip, 64, $8000 + (k << 12), 200);
+        n += 1;
+    }
+    music_tempo(300);                         // 8.8: 300 / 256 = 17 % faster
+    wait_blocks(1360);
+    for k in 0..16 {                          // fade out
+        music_volume(256 - (k << 4));
+        wait_blocks(40);
+    }
+    music_stop();
+    return n + music_playing();
+}

@@ -373,7 +373,7 @@ voice_off(v);                            // stop it; the same with _j (play_j, p
 ```
 
 `play`: one signed 16-bit sample per longword (the lower word counts). `play8`: unsigned 8-bit samples, four
-per longword, the first in the high byte, $80 is silence (the format of Jaguar Racer's .pcm clips); `len` counts
+per longword, the first in the high byte, $80 is silence (a common raw 8-bit format); `len` counts
 samples. `step` is 16.16 (`$10000` plays at the output rate,
 `$8000` one octave lower), `vol` is 8.8 (256 = full). The compiler writes the mixer in jc and runs it on Jerry:
 
@@ -391,7 +391,44 @@ samples. `step` is 16.16 (`$10000` plays at the output rate,
 The build reports Jerry's load, from the simulator: cycles per voice and output sample, the fixed part and the share
 of Jerry with all voices playing, plus how many voices fit. If the voices do not fit, the build stops with an error.
 The share uses the dearer format. `examples/sound.jc`: 4 voices at 21867.5 Hz cost 47.4 cycles per voice and sample
-with 16-bit samples, 56.3 with 8-bit, 122.7 fixed, 28.6 % of Jerry, at most 19 voices. `tools/toncheck.py` compares the WAV of `jagrun --wav` sample by sample with a model of the mixer.
+with 16-bit samples, 57.3 with 8-bit, 114.7 fixed, 28.3 % of Jerry, at most 19 voices. `tools/toncheck.py` compares the WAV of `jagrun --wav` sample by sample with a model of the mixer.
+
+## Music: `sound NAME: RATE voices N music M;`
+
+```
+sound snd: 22050 voices 6 music 4;       // voices 0..3 play the song, 4 and 5 stay free for play()
+music_play(song);                        // Tom: start a song table (tools/jagmusic.py) from its beginning
+music_stop();                            // silence the music voices
+music_tempo(t);                          // 8.8: 256 as written, 512 twice as fast
+music_volume(v);                         // 8.8: 256 as written, scales every music voice
+music_loop(on);                          // 1 (default): jump back where the song says, 0: stop at its end
+music_playing()                          // 1 while the song plays, 0 after stop or its end
+```
+
+The player runs on Jerry inside `mix()`, once per block, before the voices are mixed: it counts the song's ticks
+(samples per tick x 256, kept with a remainder so the tempo stays exact on average) and carries out the events of each
+tick: start a note (instrument, volume, step, optionally from a sample offset), change volume or pitch, release, new
+tempo, end or loop. A note therefore starts at most one block (B samples, 2.9 ms at B = 64) after its exact time, like
+a `play` command. The music voices use the same mixer as the effects (8-bit samples from DRAM); Tom's commands go
+through `NAME_mcmd` in DRAM and take effect at the next block. Volume envelopes, slides and vibrato are worked out by
+the converter as volume and pitch events per tick, so Jerry only follows the list.
+
+`tools/jagmusic.py SONG.jmt -o song.jc --name song` writes the table. The `.jmt` text format describes instruments
+made from simple waves (square with duty, saw, triangle, sine; one-shot noise, kick, snare and hat made by the tool),
+with attack, decay, sustain and release in ms, patterns with one column per voice (`C-4 lead v200`, `off`, `---`), the
+song order and an optional loop point. `.mod` files with 4 to 8 channels are converted with their samples and the
+usual effects (arpeggio, slides, tone portamento, vibrato, sample offset, volume slide and set, pattern break and jump,
+pattern loop and delay, note cut and delay, retrigger, speed and tempo); other effects are named and ignored.
+`--wav OUT.wav` writes what Jerry will play, from the same model the acceptance test uses, so a song can be heard
+before building. The table and the steps belong to the rate of the `sound` line (`--rate`, default 22050).
+
+The build report adds a line about the player: which voices belong to the music, how many cycles it takes per block
+without a tick and in a block whose tick starts notes on all music voices; that busiest block is counted in Jerry's
+share. `examples/music.jc` (6 voices, 4 for music): 49.4 cycles per voice and sample, 121.4 fixed, the player 216
+cycles per block, 1810 when four notes start (28.3 per sample), 45.7 % of Jerry with all voices playing.
+`tools/musiccheck.py` builds a test program, runs it in jagrun with `--wav` and compares every sample with the model:
+a module made by the test (with the common effects) for 11.6 s and the example song with tempo, volume and stop
+commands from Tom for 24.9 s.
 
 ## Tom reading Jerry's RAM in a loop
 

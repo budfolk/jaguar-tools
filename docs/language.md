@@ -217,6 +217,12 @@ voice_off(v);
 `step` is the pitch in 16.16 (`$10000` = the mixer's rate; jagsnd.py prints the step that plays a sound at its own
 pitch; `tools/jagnote.py` turns notes into steps), `vol` is 8.8 (256 = full). Jerry runs the mixer by himself; `snd_blocks[0]` counts the mixed blocks.
 
+Music next to the effects: `sound snd: 22050 voices 6 music 4;` gives voices 0 to 3 to a music player on Jerry.
+`tools/jagmusic.py` turns a song (its own text format `.jmt` with made-up instruments, or a ProTracker `.mod`) into a
+dram table; Tom plays it with `music_play(song)`, `music_stop()`, `music_tempo(t)` and `music_volume(v)` (8.8, 256 =
+normal), `music_loop(0|1)`, and asks `music_playing()`. Effects use the other voices with `play`. Example:
+`examples/music.jc`.
+
 ## Work for Jerry: `start` and `finish`
 
 ```

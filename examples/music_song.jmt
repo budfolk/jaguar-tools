@@ -1,0 +1,87 @@
+# Example song for the jc music player (made for these tools): four voices, C - Am - F - G.
+# python tools/jagmusic.py examples/music_song.jmt -o examples/music_data.jc --name tune
+tempo 112
+rows 4
+ticks 6
+instrument lead  square duty=0.25 vol=90 attack=5 decay=180 sustain=65 release=120
+instrument bass  triangle vol=130 decay=250 sustain=95 release=60
+instrument pluck saw vol=60 decay=160 sustain=0
+instrument kick  kick vol=125 len=220
+instrument snare snare vol=100 len=180
+instrument hat   hat vol=80 len=60
+
+pattern a
+  E-5 lead      | C-3 bass  | C-4 kick        | C-5 pluck v150
+  ---           | ---       | ---             | ---
+  G-5 lead      | C-3 bass  | C-6 hat v120    | G-5 pluck v150
+  ---           | ---       | ---             | ---
+  C-6 lead      | C-3 bass  | C-4 snare v220  | C-5 pluck v150
+  ---           | ---       | ---             | ---
+  B-5 lead      | C-3 bass  | C-6 hat v120    | G-5 pluck v150
+  G-5 lead      | C-3 bass  | C-4 kick v200   | ---
+  A-5 lead      | A-2 bass  | C-4 kick        | C-5 pluck v150
+  ---           | ---       | ---             | ---
+  E-5 lead      | A-2 bass  | C-6 hat v120    | G-5 pluck v150
+  ---           | ---       | ---             | ---
+  G-5 lead      | A-2 bass  | C-4 snare v220  | C-5 pluck v150
+  ---           | ---       | ---             | ---
+  ---           | A-2 bass  | C-6 hat v120    | G-5 pluck v150
+  ---           | A-2 bass  | C-6 hat v90     | ---
+end
+pattern b
+  F-5 lead      | F-2 bass  | C-4 kick        | F-5 pluck v150
+  ---           | ---       | ---             | ---
+  A-5 lead      | F-2 bass  | C-6 hat v120    | C-6 pluck v150
+  ---           | ---       | ---             | ---
+  C-6 lead      | F-2 bass  | C-4 snare v220  | F-5 pluck v150
+  ---           | ---       | ---             | ---
+  A-5 lead      | F-2 bass  | C-6 hat v120    | C-6 pluck v150
+  ---           | F-2 bass  | C-4 kick v200   | ---
+  G-5 lead      | G-2 bass  | C-4 kick        | F-5 pluck v150
+  ---           | ---       | ---             | ---
+  B-5 lead      | G-2 bass  | C-6 hat v120    | C-6 pluck v150
+  ---           | ---       | ---             | ---
+  D-6 lead      | G-2 bass  | C-4 snare v220  | F-5 pluck v150
+  ---           | ---       | ---             | ---
+  B-5 lead      | G-2 bass  | C-6 hat v120    | C-6 pluck v150
+  ---           | G-2 bass  | C-6 hat v90     | ---
+end
+pattern c
+  C-6 lead      | A-2 bass  | C-4 kick        | A-4 pluck v150
+  ---           | ---       | ---             | ---
+  ---           | A-2 bass  | C-6 hat v120    | E-5 pluck v150
+  B-5 lead      | ---       | ---             | ---
+  A-5 lead      | A-2 bass  | C-4 snare v220  | A-4 pluck v150
+  ---           | ---       | ---             | ---
+  G-5 lead      | A-2 bass  | C-6 hat v120    | E-5 pluck v150
+  ---           | A-2 bass  | C-4 kick v200   | ---
+  F-5 lead      | F-2 bass  | C-4 kick        | A-4 pluck v150
+  ---           | ---       | ---             | ---
+  E-5 lead      | F-2 bass  | C-6 hat v120    | E-5 pluck v150
+  ---           | ---       | ---             | ---
+  D-5 lead      | F-2 bass  | C-4 snare v220  | A-4 pluck v150
+  ---           | ---       | ---             | ---
+  G-5 lead      | F-2 bass  | C-6 hat v120    | E-5 pluck v150
+  ---           | F-2 bass  | C-6 hat v90     | ---
+end
+pattern d
+  E-5 lead      | G-2 bass  | C-4 kick        | G-4 pluck v150
+  ---           | ---       | ---             | ---
+  C-5 lead      | G-2 bass  | C-6 hat v120    | D-5 pluck v150
+  ---           | ---       | ---             | ---
+  D-5 lead      | G-2 bass  | C-4 snare v220  | G-4 pluck v150
+  ---           | ---       | ---             | ---
+  E-5 lead      | G-2 bass  | C-6 hat v120    | D-5 pluck v150
+  ---           | G-2 bass  | C-4 kick v200   | ---
+  C-5 lead      | C-3 bass  | C-4 kick        | G-4 pluck v150
+  ---           | ---       | ---             | ---
+  ---           | C-3 bass  | C-6 hat v120    | D-5 pluck v150
+  ---           | ---       | ---             | ---
+  off           | C-3 bass  | C-4 snare v220  | G-4 pluck v150
+  ---           | ---       | ---             | ---
+  ---           | C-3 bass  | C-6 hat v120    | D-5 pluck v150
+  ---           | C-3 bass  | C-6 hat v90     | ---
+end
+
+song a b c d a b c d
+loop a

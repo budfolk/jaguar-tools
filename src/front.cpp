@@ -703,6 +703,11 @@ private:
         expect("voices");
         if (peek().k != Tok::Num) err("voices: count expected");
         s.voices = int(next().v);
+        if (accept("music")) {
+            if (peek().k != Tok::Num) err("music: number of music voices expected");
+            s.music = int(next().v);
+            if (s.music < 1 || s.music > 16 || s.music > s.voices) err("sound: music 1 to 16 voices, at most `voices`");
+        }
         if (accept("block")) {
             if (peek().k != Tok::Num) err("block: count expected");
             s.block = int(next().v);
@@ -1991,6 +1996,11 @@ std::string sound_decl(const Sound& s) {
     t += "data " + N + "_acc: local i32[" + B + "];\n";
     t += "data " + N + "_st: local u32[4] = { 0, 1, 0, 0 };\n";
     t += "data " + N + "_blocks: dram u32[1];\n";
+    if (s.music) {  // music: commands from Tom (song, sequence number, tempo 8.8, volume 8.8, loop), state on Jerry
+        t += "data " + N + "_mcmd: dram u32[8] = { 0, 0, 256, 256, 1, 0, 0, 0 };\n";
+        t += "data " + N + "_ms: local u32[" + std::to_string(8 + s.music) + "];\n";
+        t += "data " + N + "_mus: dram u32[1];\n";
+    }
     // output: both channels equal (mono), then on in the ring
     t += "dsp irq i2s " + R + " fn " + N + "_out() {\n"
          "    let o: *io u32 = $F1A148;\n"
@@ -1999,6 +2009,133 @@ std::string sound_decl(const Sound& s) {
          "    o[0] = v;\n"
          "    o[1] = v;\n"
          "    " + N + "_st[0] = (r + 1) & " + std::to_string(2 * s.block - 1) + ";\n"
+         "}\n";
+    return t;
+}
+
+// Music on Jerry. A song (tools/jagmusic.py) is a dram u32 table: [0] start of the events (in longwords), [1] number
+// of instruments, from [2] four longwords per instrument (offset of its 8-bit samples from the start of the song in
+// bytes, length << 16, loop start << 16, flags as in play: bit 0 loop, bit 1 eight bit), then the events, then the
+// samples. An event is a longword, the top byte its kind, the voice in bits 0..3:
+//   0 WAIT n ticks   1 NOTE (instrument << 16 | volume << 8 | voice), then the step 16.16
+//   2 VOL (volume << 8 | voice)   3 OFF voice   4 TEMPO (samples per tick x 256)   5 END (loop target or $FFFFFF)
+//   6 PITCH voice, then the step   7 NOTE from a sample: like 1, then step and offset << 16
+// Jerry works through the ticks at the start of a block (mix): a note starts at most one block (B samples) after its
+// exact time, the tempo stays exact on average (remainder in NAME_ms[4]).
+std::string music_lib(const Sound& s) {
+    const std::string N = s.name, M = std::to_string(s.music), LB = std::to_string(s.log_block());
+    std::string t;
+    t += "gpu fn music_play(song: *dram u32) {\n    let a: u32 = song;\n    " + N + "_mcmd[0] = a;\n    " + N +
+         "_mus[0] = 1;\n    " + N + "_mcmd[1] += 1;\n}\n";
+    t += "gpu fn music_stop() {\n    " + N + "_mcmd[0] = 0;\n    " + N + "_mus[0] = 0;\n    " + N + "_mcmd[1] += 1;\n}\n";
+    t += "gpu fn music_tempo(t: u32) {\n    " + N + "_mcmd[2] = t;\n}\n";
+    t += "gpu fn music_volume(v: u32) {\n    " + N + "_mcmd[3] = v;\n}\n";
+    t += "gpu fn music_loop(on: u32) {\n    " + N + "_mcmd[4] = on;\n}\n";
+    t += "gpu fn music_playing() -> u32 {\n    return " + N + "_mus[0];\n}\n";
+    // all music voices silent (length 0)
+    t += "dsp fn " + N + "_hush() {\n"
+         "    for v in 0.." + M + " { " + N + "_vs[(v << 3) + 3] = 0; }\n"
+         "}\n";
+    t += "dsp fn " + N + "_tick() {\n"
+         "    if " + N + "_ms[3] != 0 {\n"
+         "        " + N + "_ms[3] -= 1;\n"
+         "    } else {\n"
+         "        let sb = " + N + "_ms[1];\n"
+         "        let sp: *dram u32 = sb;\n"
+         "        var i: u32 = " + N + "_ms[2];\n"
+         "        var go: u32 = 1;\n"
+         "        while go != 0 {\n"
+         "            let w = sp[i];\n"
+         "            let tag = w >> 24;\n"
+         "            let ch = w & 15;\n"
+         "            let c = ch << 3;\n"
+         "            if tag == 0 {\n"
+         "                " + N + "_ms[3] = (w & $FFFFFF) - 1;\n"
+         "                i += 1;\n"
+         "                go = 0;\n"
+         "            }\n"
+         "            if tag == 1 || tag == 7 {\n"
+         "                let ins = 2 + (((w >> 16) & 255) << 2);\n"
+         "                let vol = (w >> 8) & 255;\n"
+         "                " + N + "_ms[8 + ch] = vol;\n"
+         "                " + N + "_vs[c] = sb + sp[ins];\n"
+         "                " + N + "_vs[c + 2] = sp[i + 1];\n"
+         "                " + N + "_vs[c + 3] = sp[ins + 1];\n"
+         "                " + N + "_vs[c + 5] = sp[ins + 2];\n"
+         "                " + N + "_vs[c + 6] = sp[ins + 3];\n"
+         "                " + N + "_vs[c + 4] = mul16(vol, " + N + "_ms[6]) >> 8;\n"
+         "                if tag == 7 {\n"
+         "                    " + N + "_vs[c + 1] = sp[i + 2];\n"
+         "                    i += 3;\n"
+         "                } else {\n"
+         "                    " + N + "_vs[c + 1] = 0;\n"
+         "                    i += 2;\n"
+         "                }\n"
+         "            }\n"
+         "            if tag == 2 {\n"
+         "                let vol = (w >> 8) & 255;\n"
+         "                " + N + "_ms[8 + ch] = vol;\n"
+         "                " + N + "_vs[c + 4] = mul16(vol, " + N + "_ms[6]) >> 8;\n"
+         "                i += 1;\n"
+         "            }\n"
+         "            if tag == 3 {\n"
+         "                " + N + "_vs[c + 3] = 0;\n"
+         "                i += 1;\n"
+         "            }\n"
+         "            if tag == 4 {\n"
+         "                " + N + "_ms[5] = w & $FFFFFF;\n"
+         "                i += 1;\n"
+         "            }\n"
+         "            if tag == 6 {\n"
+         "                " + N + "_vs[c + 2] = sp[i + 1];\n"
+         "                i += 2;\n"
+         "            }\n"
+         "            if tag == 5 {\n"
+         "                let l = w & $FFFFFF;\n"
+         "                if l != $FFFFFF && " + N + "_mcmd[4] != 0 {\n"
+         "                    i = l;\n"
+         "                } else {\n"
+         "                    " + N + "_ms[1] = 0;\n"
+         "                    " + N + "_hush();\n"
+         "                    " + N + "_mus[0] = 0;\n"
+         "                    go = 0;\n"
+         "                }\n"
+         "            }\n"
+         "            if tag > 7 {\n"
+         "                i += 1;\n"
+         "            }\n"
+         "        }\n"
+         "        " + N + "_ms[2] = i;\n"
+         "    }\n"
+         "}\n";
+    t += "dsp fn " + N + "_seq() {\n"
+         "    let q = " + N + "_mcmd[1];\n"
+         "    if q != " + N + "_ms[0] {\n"
+         "        " + N + "_ms[0] = q;\n"
+         "        let song = " + N + "_mcmd[0];\n"
+         "        " + N + "_ms[1] = song;\n"
+         "        " + N + "_hush();\n"
+         "        if song != 0 {\n"
+         "            let sp: *dram u32 = song;\n"
+         "            " + N + "_ms[2] = sp[0];\n"
+         "            " + N + "_ms[3] = 0;\n"
+         "            " + N + "_ms[4] = 0;\n"
+         "            " + N + "_ms[6] = " + N + "_mcmd[3];\n"
+         "            " + N + "_tick();\n"
+         "        }\n"
+         "    }\n"
+         "    if " + N + "_ms[1] != 0 {\n"
+         "        let mv = " + N + "_mcmd[3];\n"
+         "        if mv != " + N + "_ms[6] {\n"
+         "            " + N + "_ms[6] = mv;\n"
+         "            for v in 0.." + M + " { " + N + "_vs[(v << 3) + 4] = mul16(" + N + "_ms[8 + v], mv) >> 8; }\n"
+         "        }\n"
+         "        " + N + "_ms[4] += " + N + "_mcmd[2] << " + LB + ";\n"
+         "        while " + N + "_ms[1] != 0 && " + N + "_ms[4] >= " + N + "_ms[5] {\n"
+         "            " + N + "_ms[4] -= " + N + "_ms[5];\n"
+         "            " + N + "_tick();\n"
+         "        }\n"
+         "    }\n"
          "}\n";
     return t;
 }
@@ -2033,10 +2170,11 @@ std::string sound_lib(const Sound& s) {
              "    " + N + "_cmd[c + 7] += 1;\n"
              "}\n";
     }
+    if (s.music) t += music_lib(s);
     // mixer: only if the interrupt has switched the half
     t += "dsp fn mix() {\n"
          "    let h = " + N + "_st[0] >> " + LB + ";\n"
-         "    if " + N + "_st[1] == h {\n"
+         "    if " + N + "_st[1] == h {\n" + (s.music ? "        " + N + "_seq();\n" : "") +
          "        let o = (h ^ 1) << " + LB + ";\n"
          "        for k in 0.." + B + " { " + N + "_acc[k] = 0; }\n"
          "        for v in 0.." + V + " {\n"

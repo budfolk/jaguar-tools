@@ -2,6 +2,13 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261214-0858
+
+- New: music player on Jerry next to the sound effect voices: `sound NAME: RATE voices N music M;` and `music_play`, `music_stop`, `music_tempo`, `music_volume`, `music_loop`, `music_playing` from jc.
+- New tool `jagmusic.py`: songs in a small text format (instruments from simple waves with envelopes) or ProTracker modules (4 to 8 channels, common effects) to a jc table; `--wav` lets you listen before building.
+- The build report counts the music player in Jerry's shared mixer budget; `musiccheck.py` compares jagrun's audio with the player model sample by sample.
+- New example `music.jc` with an original four-voice song.
+
 ## 20261214-0750
 
 - New: `jagnew.py --import FOLDER` moves an existing project with a Makefile or build script (rmac, rln, an m68k gcc) to these tools without rewriting it. It writes `jagbuild.py`, compares every output byte by byte with the old tools and writes a report.

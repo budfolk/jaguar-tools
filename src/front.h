@@ -163,6 +163,7 @@ struct Screen {
 struct Sound {
     std::string name;
     int rate = 0, voices = 0, block = 64, line = 0;
+    int music = 0;   // `music M`: voices 0..M-1 belong to the music player on Jerry
     int log_block() const { int l = 0; while ((1 << l) < block) ++l; return l; }
 };
 

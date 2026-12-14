@@ -27,7 +27,7 @@ std::string closest_name(const std::string& bad, const std::string& text) {
     std::set<std::string> cand = {"mul16", "imul16", "mac", "fxmul", "fxdiv", "abs", "normi", "sat8", "sat16", "sat24",
                                   "sat16s", "sat32s", "mirror", "blit_fill", "blit_copy", "blit_wait", "blit_span",
                                   "blit_gouraud", "blit_zspan", "blit_tex", "blit_sprite", "sprite", "sprite_off", "sprite_clut", "sprite_scale", "palette", "pad", "tri", "quad", "text", "num", "hex", "eeprom_read", "eeprom_write", "eeprom_busy",
-                                  "play", "play8", "play_loop", "play8_loop", "voice_off", "sizeof"};
+                                  "play", "play8", "play_loop", "play8_loop", "voice_off", "music_play", "music_stop", "music_tempo", "music_volume", "music_loop", "music_playing", "sizeof"};
     for (const auto& [n, v] : jc::pad_constants()) cand.insert(n);
     for (size_t i = 0; i < text.size();) {
         if (std::isalpha(static_cast<unsigned char>(text[i])) || text[i] == '_') {
@@ -690,6 +690,26 @@ template <class ParseFn, class CompileFn>
 SoundBudget sound_budget(const Unit& u0, ParseFn reparse, CompileFn compile, const BuildOpts& bopts, const std::string& in) {
     SoundBudget out;
     const Sound& s = u0.sounds[0];
+    // Music player. Mode 3: a tick starts notes on all music voices (instrument of length 0, so the mixer does not
+    // mix them), mode 4: the song runs, no tick in this block, mode 5: the same setup with the player stopped
+    // (baseline, takes the setup away). The song lies in NAME_cmd.
+    const bool mus_fit = s.music && 8 * s.voices >= 7 + 2 * s.music;
+    auto music_setup = [&](int mode) -> std::string {
+        if (mode < 3) return "";
+        const std::string N = s.name, M = std::to_string(s.music);
+        return "    let sp: *dram u32 = " + N + "_cmd;\n"
+               "    let sa: u32 = " + N + "_cmd;\n"
+               "    sp[0] = 6; sp[1] = 1; sp[2] = 0; sp[3] = 0; sp[4] = 0; sp[5] = 2;\n"
+               "    for v in 0.." + M + " { sp[6 + (v << 1)] = $1000000 | (200 << 8) | v; sp[7 + (v << 1)] = $10000; }\n"
+               "    sp[6 + (" + M + " << 1)] = 1000;\n"
+               "    " + N + "_ms[0] = " + N + "_mcmd[1];\n"
+               "    " + N + "_ms[1] = " + (mode == 5 ? "0" : "sa") + ";\n"
+               "    " + N + "_ms[2] = 6;\n"
+               "    " + N + "_ms[3] = 0;\n"
+               "    " + N + "_ms[4] = 0;\n"
+               "    " + N + "_ms[5] = " + (mode == 3 ? N + "_mcmd[2] << " + std::to_string(s.log_block()) : std::string("$FFFFFF")) + ";\n"
+               "    " + N + "_ms[6] = " + N + "_mcmd[3];\n";
+    };
     auto bench = [&](int mode, double& mix, double& irq, std::string& why) {
         try {
             Unit v = reparse();
@@ -702,11 +722,11 @@ SoundBudget sound_budget(const Unit& u0, ParseFn reparse, CompileFn compile, con
                             "    for v in 0.." + std::to_string(s.voices) + " {\n"
                             "        let c = v << 3;\n"
                             "        " + N + "_vs[c] = a; " + N + "_vs[c + 1] = 0; " + N + "_vs[c + 2] = 1;\n"
-                            "        " + N + "_vs[c + 3] = " + (mode ? "$10000" : "0") + "; " + N + "_vs[c + 4] = 100;\n"
+                            "        " + N + "_vs[c + 3] = " + (mode == 1 || mode == 2 ? "$10000" : "0") + "; " + N + "_vs[c + 4] = 100;\n"
                             "        " + N + "_vs[c + 5] = 0; " + N + "_vs[c + 6] = " + (mode == 2 ? "2" : "0") + "; " + N + "_vs[c + 7] = " + N + "_cmd[c + 7];\n"
                             "    }\n"
                             "    " + N + "_st[0] = 0;\n"
-                            "    " + N + "_st[1] = 0;\n"
+                            "    " + N + "_st[1] = 0;\n" + music_setup(mode) +
                             "    mix();\n"
                             "    return " + N + "_st[1];\n"
                             "}\n";
@@ -728,9 +748,10 @@ SoundBudget sound_budget(const Unit& u0, ParseFn reparse, CompileFn compile, con
             return false;
         }
     };
-    double on = 0, on8 = 0, off = 0, irq = 0;
+    double on = 0, on8 = 0, off = 0, irq = 0, tick = 0, idle = 0, setup = 0;
     std::string why;
-    if (!bench(1, on, irq, why) || !bench(2, on8, irq, why) || !bench(0, off, irq, why)) {
+    if (!bench(1, on, irq, why) || !bench(2, on8, irq, why) || !bench(0, off, irq, why) ||
+        (mus_fit && (!bench(3, tick, irq, why) || !bench(4, idle, irq, why) || !bench(5, setup, irq, why)))) {
         out.report = "Sound " + s.name + ": no budget (" + why + ")\n";
         return out;
     }
@@ -742,8 +763,10 @@ SoundBudget sound_budget(const Unit& u0, ParseFn reparse, CompileFn compile, con
     const double v16 = (on - off) / s.voices / s.block, v8 = (on8 - off) / s.voices / s.block;
     const double voice = std::max(v16, v8);
     const double fixed = off / s.block + irq;                         // per sample without voices
-    const double share = (fixed + voice * s.voices) / per_sample;
-    const int fit = voice > 0 ? int((per_sample - fixed) / voice) : 0;
+    // the music player runs once per block; in the busiest block a tick starts notes on all music voices
+    const double mus = mus_fit ? std::max(0.0, tick - setup) / s.block : 0.0;
+    const double share = (fixed + mus + voice * s.voices) / per_sample;
+    const int fit = voice > 0 ? int((per_sample - fixed - mus) / voice) : 0;
     char b[900];
     std::snprintf(b, sizeof b,
                   "Sound %s: %d voices at %.1f Hz (SCLK %d), block %d. Jerry per output sample: %.1f cycles per voice "
@@ -753,6 +776,23 @@ SoundBudget sound_budget(const Unit& u0, ParseFn reparse, CompileFn compile, con
                   s.name.c_str(), s.voices, rate, sclk, s.block, v16, v8, fixed, off / s.block, irq, per_sample,
                   share * 100.0, fit);
     out.report = b;
+    if (s.music) {
+        const std::string fx = s.music == s.voices ? std::string("none is left for effects")
+                               : "voice" + std::string(s.voices - s.music > 1 ? "s " : " ") + std::to_string(s.music) +
+                                     (s.voices - s.music > 1 ? " to " + std::to_string(s.voices - 1) : "") +
+                                     " free for effects (play, play8 ...)";
+        if (mus_fit)
+            std::snprintf(b, sizeof b,
+                          "Music: voices 0 to %d play the song, %s. The "
+                          "player runs once per block: %.0f cycles without a tick, %.0f in a block whose tick starts "
+                          "notes on all %d music voices (%.1f per output sample, counted in the share above).\n",
+                          s.music - 1, fx.c_str(), std::max(0.0, idle - setup), std::max(0.0, tick - setup),
+                          s.music, mus);
+        else
+            std::snprintf(b, sizeof b, "Music: voices 0 to %d play the song, %s (player cost not measured with %d "
+                          "voices).\n", s.music - 1, fx.c_str(), s.voices);
+        out.report += b;
+    }
     if (share > 1.0) {
         out.over = true;
         std::snprintf(b, sizeof b,

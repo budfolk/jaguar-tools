@@ -1929,6 +1929,28 @@ void text_values() {
         } catch (const CompileError&) {
         }
     }
+    // music player: 1 to 16 music voices and at most `voices`; the commands exist only with `music`
+    for (const char* bad : {"sound s: 22050 voices 2 music 3;\ngpu fn main() -> u32 { return 0; }\n",
+                            "sound s: 22050 voices 2 music 0;\ngpu fn main() -> u32 { return 0; }\n",
+                            "sound s: 22050 voices 2;\ndata t: dram u32[4];\ngpu fn main() -> u32 { music_play(t); return 0; }\n"}) {
+        try {
+            Unit u = parse("bad.jc", bad);
+            std::vector<Compiled> fs = compile_auto(u, {});
+            CHECK(false, "music error not reported: %s", bad);
+        } catch (const CompileError&) {
+        }
+    }
+    try {
+        Unit u = parse("m.jc", "sound s: 22050 voices 3 music 2;\ndata t: dram u32[4];\n"
+                               "gpu fn main() -> u32 { music_play(t); music_tempo(300); music_volume(128); music_loop(0); "
+                               "music_stop(); return music_playing(); }\n");
+        std::vector<Compiled> fs = compile_auto(u, {});
+        bool seq = false;
+        for (const Func& g : u.lib) seq |= g.name == "s_seq";
+        CHECK(seq, "music: s_seq missing");
+    } catch (const CompileError& e) {
+        CHECK(false, "music: %s", e.what());
+    }
     // "text(" in a string or a comment pulls nothing in
     try {
         Unit u = parse("q.jc", "// text(\ngpu fn f() -> u32 {\n    let p: *dram u32 = \"num(1)\";\n    return p[0];\n}\n");
