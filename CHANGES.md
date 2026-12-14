@@ -1,0 +1,58 @@
+# Changes
+
+What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
+
+## 20261214-0041
+
+- jc: text and numbers on screen with `text`, `num` and `hex`, a built-in font and string literals.
+- jc: game saves in the cartridge EEPROM with `eeprom_read`, `eeprom_write` and `eeprom_busy`.
+- jc: sprites with 1- to 8-bit colour tables (`sprite_clut`, `palette`) and scaling (`sprite_scale`). New example `sprite_kinds.jc`.
+
+## 20261213-2347
+
+- jc: triangles and convex quads on Tom, flat, Gouraud-shaded and textured (`tri`, `quad`, `tri_gouraud`, `quad_gouraud`, `tri_tex`, `quad_tex`). New example `cube.jc`.
+
+## 20261213-2211
+
+- Emulator: starts on systems without Direct3D 12 or Vulkan, for example Windows in a virtual machine. It then uses a simpler renderer (Direct3D 11, OpenGL or software). `--renderer gpu|sdl` chooses by hand.
+
+## 20261213-1943
+
+- Emulator: opens raw Skunkboard `.bin` files without a cartridge header and starts them at $802000.
+
+## 20261213-1509
+
+- budboot: a free boot ROM under the MIT license, written from observed behaviour. Source included.
+- Emulator: `--ignore-signature`, a clear message for unsigned cartridges when starting through a boot ROM, boot ROM choice in the window.
+- Emulator: timing refined from new measurements on real hardware (blitter shading, 24-bit modes, Gouraud and Z at 8 and 32 bits per pixel).
+
+## 20261213-0219
+
+- jagc: copies of `double` and `long double`, structure results like gcc.
+- jagc: floating point is rejected with a clear message; fixed point is faster on the Jaguar. `cbuild --with-gcc` remains as a way out.
+- jagasm: object list alignment and `F_OPLINK` like rmac. jaglink checks its input objects.
+- jagcc: `blit_span` with a colour from a variable drew only every second pixel; fixed. A size error lists the largest functions.
+- jagrun: `--dev` always prints a summary, `--advise` warns about a wrong frame counter.
+
+## 20261212-2345
+
+- jagasm: `//` comments and shifted section labels like rmac 2.5.2.
+- Emulator: CD audio through Jerry, cartridge and CD at the same time, CD+G subcode.
+- Working with AI agents: `llms.txt`, `jagrun --agent` and `--advise`.
+- Linux build with libstdc++ fixed. The update check reads the new site address.
+
+## 20261211-1853
+
+- First release of the source code on GitHub: jagcc, jagc, jagasm, jaglink, jagcart.
+- Start-up code without `clr.l` on hardware registers, local RAM use in the build output, `jagnote.py` and `playtest.py`.
+- `--advise` counts the passes of a jc program's frame loop.
+
+## 20261211-0842
+
+- Packages for Linux (Intel/AMD and ARM) and macOS (Apple silicon and Intel).
+- C for the 68000 in the package: `cbuild.py` with start-up code and a small C library; jc and C in one program.
+- Image and sound converters, the project skeleton `jagnew`, a beginner's guide.
+
+## Earlier
+
+- First downloadable packages with the emulator, `jagrun` and the jc compiler.
