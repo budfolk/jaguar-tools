@@ -1134,6 +1134,7 @@ int main(int argc, char** argv) {
                 for (const auto& h : m.hw) std::printf("  %s\n", h.c_str());
             }
             std::fputs(bd.frame_report.c_str(), stdout);
+            std::fputs(bd.list_warning.c_str(), stdout);
             std::fputs(frame_local_report.c_str(), stdout);
             std::printf("Result block $%X ('JCOK', r0 Tom, r0 Jerry, runs)\n", bd.result);
         }

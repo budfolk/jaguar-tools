@@ -2,6 +2,14 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261214-1602
+
+- Display: the 68000 now writes the object list right after the last display line and switches to it just before the picture starts. The list is ready in time even with many sprites or layers (about 36000 instead of 12700 cycles), and Tom's pass starts only when the list is written.
+- Joypads are read before Tom's pass starts, so a pass sees this field's buttons and the 68000 no longer slows Tom's blitter.
+- The build warns when the object list could still be late and suggests fewer sprite slots or layers; `jcbuild --run` reports fields with a late list.
+- In the emulator, `--audit` no longer reports "picture off centre" for objects the object processor does not draw (height 0, below the display), such as the idle half of a double-buffered object list.
+- In the emulator, the centring check and `--dump-hw` now give scaled objects with their on-screen width (source width times HSCALE).
+
 ## 20261214-1347
 
 - Music: a song with `loop` now jumps back to the right event. It used to jump into the instrument headers; this also affected .mod files and the example song.

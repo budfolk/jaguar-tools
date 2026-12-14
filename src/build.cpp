@@ -47,12 +47,14 @@ std::set<std::string> used_syms(const Compiled& c) {
 // Picture position per TV standard. Half line HP + 1 cycles (NTSC 845, PAL 851); centred horizontally and vertically
 // like the usual video set-up (NTSC 823 / 266, PAL 843 / 322 half lines; ASSUMPTION: the position on a
 // TV was not measured). HDE bit 10 = second half of the line. VI odd, otherwise the
-// video interrupt never comes. It lies at the top of the field, 15 half lines before VDB: the OP shows an
-// object as soon as VC >= YPOS, so a list switched after the last display line would begin already in the
-// blanking interval. The 68000 needs about 780 cycles to reach the handler,
-// writing the list about 600 cycles more, a half line has 845.
+// video interrupt never comes. The OP shows an object as soon as VC >= YPOS, so a list switched after the last
+// display line would begin already in the blanking interval. Therefore two video interrupts: vib one half line after
+// the last display line, where the 68000 writes the list that is not running (the OP reads only the running one), and
+// vi at the top, 15 half lines before VDB, where it only switches the head. Before, both lay at the top in 15 half
+// lines (12675 cycles); with many sprite slots the list was written only after VDB (32 slots: 21010 cycles, 5 lines
+// late). Now vp1 - vib + vdb half lines remain until VDB (NTSC 320 x 240: 43, 36335 cycles).
 struct VGeo {
-    uint16_t hdb, hde, vdb, vi;
+    uint16_t hdb, hde, vdb, vi, vib;
 };
 VGeo video_geo(const Screen& sc, bool ntsc) {
     const int half = ntsc ? 845 : 851, hmid = ntsc ? 823 : 843, vmid = ntsc ? 266 : 322, vp1 = ntsc ? 524 : 625;
@@ -61,9 +63,61 @@ VGeo video_geo(const Screen& sc, bool ntsc) {
     g.hdb = enc(hmid - 2 * sc.w);  // 4 cycles per pixel (PWIDTH4): width 4 x B, half width 2 x B
     g.hde = enc(hmid + 2 * sc.w);
     g.vdb = uint16_t((vmid - sc.h) & ~1);
-    if (g.vdb < 16 || g.vdb + 2 * sc.h >= vp1) throw CompileError(sc.line, "screen: image too tall for the blanking interval");
+    if (g.vdb < 16 || g.vdb + 2 * sc.h + 1 >= vp1) throw CompileError(sc.line, "screen: image too tall for the blanking interval");
     g.vi = uint16_t(g.vdb - 15);
+    g.vib = uint16_t(g.vdb + 2 * sc.h + 1);   // ungerade (vdb gerade)
     return g;
+}
+
+// Cycles from the lower video interrupt until the 68000 has written the list and read the joypads and reports the
+// new frame (jagrun, which models the measured 68000 accesses: long read 40.9, write 45.0 cycles). 1952 without
+// sprites, 216 + 477 per slot (6 reads, 4 writes, 11 instruction words), sorted 80 more (move.l (a3)+ and lea), scaled
+// 172 more (two more longwords, derived), joypads 2070. Calibrated in jagrun: sprites.jc (8 slots, joypads) 8062
+// (formula 8054), scroll.jc (14 sorted) 9986 (9966), pad.jc 4144 (4022). Layers taller than the picture are still read
+// by the OP after the last display line: in those lines writing the list stretches by their share.
+double vbl68_cycles(const Unit& u, const Screen& sc, bool pad) {
+    double c = 1952.0 + (pad ? 2070.0 : 0.0);
+    if (sc.slots()) c += 216.0 + sc.slots() * (477.0 + (sc.sorted ? 80.0 : 0.0) + (sc.scaled ? 172.0 : 0.0));
+    double s = 0;
+    int extra = 0;
+    for (const Layer& l : u.layers)
+        if (!l.tiles && l.h > sc.h) s += (9.5 + sc.w * (l.bits == 16 ? 0.75 : 0.5) + 15.0) / 1690.0, extra = std::max(extra, l.h - sc.h);
+    if (s > 0 && s < 1) {
+        // lines after the picture in which the layers still run, at most to the end of the field (at the top they start
+        // again only at VDB). 62 slots and two 16-bit layers 480 lines high: measured 34510, formula 38287; a game with
+        // two 8-bit layers 256 lines high: 24974, formula 23510. A rough estimate: jc_vlate in jagrun is the check.
+        const VGeo g = video_geo(sc, true);
+        const double span = std::min(extra * 1690.0, double(524 - g.vib) * 845.0);
+        c = c * (1.0 - s) <= span ? c / (1.0 - s) : c + span * s / (1.0 - s);
+    }
+    return c;
+}
+// Cycles from the lower video interrupt to the first display line (NTSC) and the deadline for the written list: the
+// upper handler (about 780 cycles to get in, and 5 instructions) must switch the head before VDB.
+double vbl_to_display(const Screen& sc) {
+    const VGeo g = video_geo(sc, true);
+    return double(524 - g.vib + g.vdb) * 845.0;
+}
+double vbl_deadline(const Screen& sc) { return vbl_to_display(sc) - 1100.0; }
+
+// Warning when the 68000 does not write the list before the first display line (also printed on the console)
+std::string vbl_list_warning(const Unit& u, const Screen& sc, bool pad) {
+    const double need = vbl68_cycles(u, sc, pad), have = vbl_deadline(sc);
+    const int ns = sc.slots(), per = int(477 + (sc.sorted ? 80 : 0) + (sc.scaled ? 172 : 0));
+    char t[700];
+    if (need > have) {
+        std::snprintf(t, sizeof t,
+                      "WARNING: the 68000 does not write the object list before the first display line (%.0f of %.0f "
+                      "cycles): the picture starts about %d lines late. Use at most %d sprite slots (%d cycles each)%s.\n",
+                      need, have, int(std::ceil((need - have) / 1690.0)),
+                      std::max(0, ns - int(std::ceil((need - have) / per))), per, u.layers.empty() ? "" : " or fewer layers");
+        return t;
+    }
+    if (need > 0.85 * have)
+        return "Note: writing the object list takes more than 85 % of the time before the first display line; Jerry's "
+               "DRAM accesses (music, effects) slow the 68000 down further. jagrun: jc_vlate counts fields with a late "
+               "list.\n";
+    return "";
 }
 
 // 68000 part of the display output: set-up (before the images are loaded, the OLP stub sits briefly in Tom's RAM),
@@ -96,7 +150,10 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
       << "\tmove.w\t(a0)+,$F0003C\t; HDE\n"
       << "\tmove.w\t(a0),$F00046\t; VDB\n"
       << "\tmove.w\t(a0)+,jc_vdb\n"
-      << "\tmove.w\t(a0)+,$F0004E\t; VI\n"
+      << "\tmove.w\t(a0)+,jc_vtop\t; VI at the top: switch the head\n"
+      << "\tmove.w\t(a0),jc_vbot\n"
+      << "\tmove.w\t(a0)+,$F0004E\t; VI after the last display line: the first interrupt writes a list\n"
+      << "\tclr.w\tjc_vph\n\tclr.w\tjc_vlate\n"
       << "\tmove.w\t#$FFFF,$F00048\t; VDE = $FFFF (TRM)\n"
       << "\tmove.w\t#0,$F00058\t; BG\n"
       << "\tmove.w\t#0,$F0002A\t; BORD1\n"
@@ -121,17 +178,37 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
       << ", CSYNC, BGEN, 4 cycles per pixel, on\n"
       << "\tandi.w\t#$F8FF,sr\t; enable 68000 interrupts\n";
     v.enable = e.str();
-    h << "; VBL (video interrupt at the top of the field, before the first display line): rewrite the list not in use (the OP writes\n"
-         "; HEIGHT and DATA back), then switch the head via the link word. Never overwrite the list\n"
-         "; in use. " << C << ": [0] requested buffer, [1] frame count,\n"
-         "; [2] buffer in the list from the next frame on.\n"
+    // two video interrupts per field (jc_vph): after the last display line write the list that is not running, only
+    // then report the new frame (Tom and his blitter do not compete for the bus until then); at the top before VDB only
+    // switch the head. If writing is late beyond VDB, jc_vlate counts it (jcbuild --run reports it).
+    h << "; VBL in two steps. After the last display line: rewrite the list not in use (the OP writes HEIGHT and\n"
+         "; DATA back, it reads only the list in use), then report the new frame. At the top, before the first display\n"
+         "; line: switch the head to that list via the link word. Never overwrite the list in use.\n"
+         "; " << C << ": [0] requested buffer, [1] frame count, [2] buffer in the list from the next frame on.\n"
          "jc_vbl:\n"
-      << (sc.sorted ? "\tmovem.l\td0-d4/a0-a4,-(sp)\n" : pad || ns ? "\tmovem.l\td0-d4/a0-a2,-(sp)\n" : "\tmovem.l\td0-d1/a0-a1,-(sp)\n")
-      << "\tmove.w\t#$101,$F000E0\t; clear latch\n";
+         "\tmove.w\t#$101,$F000E0\t; clear latch\n"
+         "\ttst.w\tjc_vph\n"
+         "\tbeq.s\t.copy\n"
+         "\tmove.w\td0,-(sp)\n"
+         "\tmove.w\tjc_olnext,jc_ol+" << 2 * S + 4 << "\t; top: head to the list written below (never OLP from the 68000)\n"
+         "\tmove.w\t$F00006,d0\t; VC right after the switch: it must come before VDB, else the picture starts late\n"
+         "\tmove.w\t#0,$F000E2\t; INT2 at once: until then Tom's DRAM accesses wait for the 68000\n"
+         "\tclr.w\tjc_vph\n"
+         "\tmove.w\tjc_vbot,$F0004E\t; next interrupt after the last display line\n"
+         "\tandi.w\t#$7FF,d0\n"
+         "\tcmp.w\tjc_vdb,d0\n"
+         "\tbcs.s\t.ok\n"
+         "\taddq.w\t#1,jc_vlate\n"
+         ".ok:\n"
+         "\tmove.w\t(sp)+,d0\n"
+         "\trte\n"
+         ".copy:\n"
+         "\tmove.w\tjc_vtop,$F0004E\t; next interrupt at the top, set first: if writing the list takes longer, it waits\n"
+         "\t\t\t\t; in the latch and comes right after the rte (set at the end it would come a field late)\n"
+      << (sc.sorted ? "\tmovem.l\td0-d4/a0-a4,-(sp)\n" : pad || ns ? "\tmovem.l\td0-d4/a0-a2,-(sp)\n" : "\tmovem.l\td0-d1/a0-a1,-(sp)\n");
     if (sc.dbl) h << "\tmove.l\t" << C << ",d0\n\tandi.l\t#1,d0\n";
     else h << "\tmoveq\t#0,d0\n";
-    h << "\taddq.l\t#1," << C << "+4\t; count first, then report the buffer (Tom waits for [2])\n"
-         "\tmove.l\td0," << C << "+8\n";
+    h << "\tmove.l\td0,-(sp)\t; buffer, reported at the end\n";
     h << "\tmoveq\t#1,d1\n"
          "\teor.w\td1,jc_olsel\n"
          "\tmove.w\tjc_olsel,d1\n"
@@ -199,8 +276,8 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
          "\tmove.w\tjc_olsel,d1\n"
          "\tadd.w\td1,d1\n"
          "\tlea\tjc_olw,a0\n"
-         "\tmove.w\t0(a0,d1.w),jc_ol+" << 2 * S + 4 << "\t; head to the new list (never OLP from the 68000)\n"
-         "\tmove.w\t#0,$F000E2\t; INT2 only here: until then the 68000 takes precedence over Tom's loads\n"
+         "\tmove.w\t0(a0,d1.w),jc_olnext\t; link word for the head, written at the top\n"
+         "\tmove.w\t#1,jc_vph\n"
          "";
     if (pad) {
         // Read both joypads once per field. JOYSTICK $F14000: written bit 15 (outputs on), bit 8
@@ -226,12 +303,18 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
         }
         h << "\tmove.l\td2," << C << "+16\n\tmove.l\td3," << C << "+20\n";
     }
+    // joypads before the report: Tom starts with the keys of this field, and the 68000 no longer runs next to Tom's
+    // blitter (pad.jc in jagrun: 0.97 ms of handler next to the fill, about 2000 cycles more per pass)
+    h << "\tmove.l\t(sp)+,d0\n"
+         "\taddq.l\t#1," << C << "+4\t; only now, list and joypads done: count first, then report the buffer (Tom waits for [2])\n"
+         "\tmove.l\td0," << C << "+8\n"
+         "\tmove.w\t#0,$F000E2\t; INT2 only here: until then the 68000 takes precedence over Tom's loads\n";
     h << (sc.sorted ? "\tmovem.l\t(sp)+,d0-d4/a0-a4\n" : pad || ns ? "\tmovem.l\t(sp)+,d0-d4/a0-a2\n" : "\tmovem.l\t(sp)+,d0-d1/a0-a1\n") << "\trte\n\n";
     v.handler = h.str();
     const VGeo n = video_geo(sc, true), p = video_geo(sc, false);
-    d << "\t.long\njc_vnt:\n\tdc.w\t" << hx(n.hdb) << "," << hx(n.hde) << "," << hx(n.vdb) << "," << hx(n.vi)
-      << "\t; NTSC: HDB, HDE, VDB, VI\njc_vpal:\n\tdc.w\t" << hx(p.hdb) << "," << hx(p.hde) << "," << hx(p.vdb) << ","
-      << hx(p.vi) << "\t; PAL\n";
+    d << "\t.long\njc_vnt:\n\tdc.w\t" << hx(n.hdb) << "," << hx(n.hde) << "," << hx(n.vdb) << "," << hx(n.vi) << ","
+      << hx(n.vib) << "\t; NTSC: HDB, HDE, VDB, VI top, VI bottom\njc_vpal:\n\tdc.w\t" << hx(p.hdb) << "," << hx(p.hde)
+      << "," << hx(p.vdb) << "," << hx(p.vi) << "," << hx(p.vib) << "\t; PAL\n";
     d << "jc_olw:\n\tdc.w\t" << hx(uint32_t(head0 >> 16) & 0xFFFF) << "," << hx(uint32_t(head1 >> 16) & 0xFFFF)
       << "\t; link word of the head for list 0 / 1\n";
     // List templates [list][buffer]: BITMAP (TYPE 0, YPOS later, HEIGHT, LINK to the STOP,
@@ -262,7 +345,8 @@ VideoAsm video_asm(const Screen& sc, uint32_t fb, uint32_t olist, bool pad) {
       << "\tmovei\t#$F00020,r1\n\tstore\tr0,(r1)\n\tmovei\t#$F02114,r1\n\tmoveq\t#0,r0\n"
       << "\tstore\tr0,(r1)\t; Tom halts itself\n\tnop\n\tnop\n\tnop\njc_ostub_e:\n\t.68000\n";
     v.data = d.str();
-    v.bss = "\t.long\njc_olsel:\n\t.ds.w\t1\njc_vdb:\n\t.ds.w\t1\n";
+    v.bss = "\t.long\njc_olsel:\n\t.ds.w\t1\njc_vdb:\n\t.ds.w\t1\njc_vtop:\n\t.ds.w\t1\njc_vbot:\n\t.ds.w\t1\n"
+            "jc_vph:\n\t.ds.w\t1\njc_olnext:\n\t.ds.w\t1\njc_vlate::\n\t.ds.w\t1\n";
     return v;
 }
 
@@ -565,14 +649,20 @@ std::string op_budget(const Unit& u) {
         std::snprintf(t, sizeof t, "Room on a line next to the frame buffer%s: %d sprites of %d pixels.\n",
                       u.layers.empty() ? "" : " and the layers", int(std::max(0.0, kLine - bg - lay) / on), w);
         m << t;
-        // sorted: move.l (a3)+ and lea d8(An,Dn) more per slot (12 + 12 cycles), scaled without the addq for a0
-        const int per = (sc.scaled ? 186 : 134) + (sc.sorted ? (sc.scaled ? 16 : 24) : 0);
+    }
+    {
+        // the 68000 writes the list after the last display line; it must be done before VDB (at the top it only
+        // switches the head). Later: the picture starts the missing lines late (jagrun counts it in jc_vlate).
+        const double need = vbl68_cycles(u, sc, u.uses_pad), have = vbl_deadline(sc);
+        const int ns = sc.slots();
         std::snprintf(t, sizeof t,
-                      "68000 in the vertical blank: about %d cycles per field to copy the %d %s into the list "
-                      "(%d each%s, counted from the instruction times, not measured).\n",
-                      per * sc.slots(), sc.slots(), u.layers.empty() ? "sprites" : "sprites and layer pieces", per,
-                      sc.sorted ? ", in the order of sprite_sort" : "");
+                      "68000 after the last display line: about %.0f cycles to write the list%s%s (jagrun), "
+                      "%.0f available until the first display line (%.0f %%). The next frame is reported only when the "
+                      "list is written: Tom and the blitter do not compete for the bus meanwhile.\n",
+                      need, ns ? " with " : "", ns ? (std::to_string(ns) + (u.layers.empty() ? " sprite slots" : " sprite slots and layer pieces")).c_str() : "",
+                      have, need / have * 100.0);
         m << t;
+        m << vbl_list_warning(u, sc, u.uses_pad);
     }
     m << "The OP takes this time from the bus on every display line: Tom's DRAM accesses and the blitter wait meanwhile.\n";
     return m.str();
@@ -863,16 +953,9 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
                 for (const Layer& l : u.layers) lay += 9.5 + scr->w * (l.bits == 16 ? 0.75 : 0.5) + 15.0;
                 bm.op_line = (9.5 + 3.0 * scr->w / 4 + 5.0 * scr->sprites + lay) / 1690.0;
                 bm.op_share = bm.op_line * scr->h / 262.0;
-                bm.disp_from = 15 * 845.0;  // VI lies 15 half lines before VDB (video_geo)
+                bm.disp_from = vbl_to_display(*scr);  // from the lower VI to VDB (NTSC 320 x 240: 43 half lines)
                 bm.disp_len = scr->h * 1690.0;
-                // 68000 in the VBL until INT2 (jagrun, which models the measured 68000 accesses: long read 40.9, write
-                // 45.0 cycles): 1652 cycles without sprites, with slots 216 + 477 per slot (6 reads, 4 writes, 11
-                // instruction words), sorted 80 more per slot (move.l (a3)+ and lea), scaled 172 more (two more
-                // longwords, derived). Calibrated: sprites.jc 8 slots 5684, starfall 32 slots 17130 (layers not
-                // shown), scroll.jc 14 sorted 9674.
-                bm.vbl68 = 1652.0;
-                if (scr->slots())
-                    bm.vbl68 += 216.0 + scr->slots() * (477.0 + (scr->sorted ? 80.0 : 0.0) + (scr->scaled ? 172.0 : 0.0));
+                bm.vbl68 = vbl68_cycles(u, *scr, u.uses_pad || !o.start);
                 for (const Line& l : p.lines) {
                     if (l.k != Line::K::Ins) continue;
                     if (!bm.frame_begin && l.ins.line == u.frame_begin_line) bm.frame_begin = l.addr;
@@ -946,7 +1029,8 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
             s << "\tmove.l\t#" << gmain->name << ",-(sp)\n\tbsr\tjc_gpu_start\n\taddq.l\t#4,sp\n"
                  ".jc_gw:\n"
                  "\tstop\t#$2000\t; sleep until the next interrupt (VBL): a polling 68000 would slow down Tom's DRAM accesses\n"
-              << (u.uses_eeprom ? "\tbsr\tjc_eep_serve\t; at most one EEPROM word per field (programming takes up to 10 ms)\n" : "")
+              << (u.uses_eeprom ? "\ttst.w\tjc_vph\t; two interrupts per field, serve after the lower one only\n\tbeq.s\t.jc_ne\n"
+                                  "\tbsr\tjc_eep_serve\t; at most one EEPROM word per field (programming takes up to 10 ms)\n.jc_ne:\n" : "")
               << "\tmove.l\t$F02114,d0\n\tbtst\t#0,d0\n\tbne.s\t.jc_gw\n"
                  "\tmove.l\t$F03FF4,d0\n"
                  "\tmove.l\td0,jc_result+4\n";
@@ -1228,6 +1312,7 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
         m << "Screen " << scr->name << ": " << scr->w << " x " << scr->h << ", object lists " << hx(b.olist) << " and "
           << hx(b.olist + scr->list_bytes()) << ", control " << scr->name << "_ctl\n";
         m << op_budget(u) << b.frame_report;
+        if (!u.screens.empty()) b.list_warning = vbl_list_warning(u, u.screens[0], u.uses_pad || !o.start);
     }
     h << "#define JC_RESULT 0x" << std::hex << std::uppercase << b.result << "u\n#endif\n";
     b.header = h.str();

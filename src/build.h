@@ -54,6 +54,7 @@ struct Build {
     std::vector<Program> progs;  // one image per RISC (for .jdb)
     std::vector<BuildMain> mains;
     uint32_t olist = 0;     // screen: two object lists (32 bytes each) in DRAM, 0 = no image
+    std::string list_warning;  // object list not written before the first display line (empty: fits)
     std::string frame_report;  // frame budget as text (empty without frame)
     uint32_t result = 0;    // result block in DRAM: 'JCOK', r0 GPU main, r0 DSP main, number of runs
 };

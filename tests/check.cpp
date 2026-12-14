@@ -2403,6 +2403,40 @@ gpu fn main() -> u32 { sprite(0, img, 16, 16, 10, 10); return 0; }
     CHECK(bad("screen b: 320 x 240 rgb16 sprites 2;\ngpu fn sprite_off(i: u32) { }\n"), "own sprite_off must fail");
 }
 
+// the 68000 writes the object list after the last display line, at the top it only switches; warning when the list
+// would not be written before the first display line
+void list_timing() {
+    auto build = [&](const std::string& head) {
+        const Unit u = parse("l.jc", head + "gpu fn main() -> u32 {\nframe { }\nreturn 0;\n}\n");
+        std::vector<Compiled> fs;
+        for (const Func& f : u.funcs) fs.push_back(compile_func(u, f, {}));
+        return make_build(u, fs, {}, "l.jc");
+    };
+    try {
+        const Build a = build("screen scr: 320 x 240 rgb16 sprites 24;\n");
+        CHECK(a.list_warning.empty(), "24 sprites: %s", a.list_warning.c_str());
+        CHECK(a.map.find("68000 after the last display line: about") != std::string::npos, "list timing not in the map");
+        // handler: below the list, the report and INT2 only after it; at the top the head, INT2 at once
+        const size_t c = a.asm_text.find(".copy:"), r = a.asm_text.find("+4\t; only now"), i2 = a.asm_text.find("INT2 only here");
+        const size_t top = a.asm_text.find("top: head to the list"), ti = a.asm_text.find("INT2 at once");
+        CHECK(c != std::string::npos && r > c && i2 > r && top < c && ti > top && ti < c, "VBL steps out of order");
+        CHECK(a.asm_text.find("jc_olnext,jc_ol+") != std::string::npos && a.asm_text.find("addq.w\t#1,jc_vlate") != std::string::npos,
+              "head switch or late counter missing");
+        CHECK(!a.mains.empty() && a.mains[0].disp_from > 36300 && a.mains[0].disp_from < 36400, "display after %.0f cycles",
+              a.mains.empty() ? 0.0 : a.mains[0].disp_from);
+        // 320 x 240: even 62 slots fit (31742 of 35235 cycles); layers taller than the picture are still read by the OP
+        // after the last display line, writing stretches
+        const Build b = build("screen scr: 320 x 240 rgb16 sprites 54;\nlayer a: 320 x 480 depth 16;\nlayer b: 320 x 480 depth 16;\n");
+        CHECK(b.list_warning.find("WARNING: the 68000 does not write the object list") != std::string::npos &&
+                  b.list_warning.find("sprite slots") != std::string::npos,
+              "tall layers, 62 slots: no warning (%s)", b.list_warning.c_str());
+        const Build n = build("screen scr: 320 x 240 rgb16 sprites 62;\n");
+        CHECK(n.list_warning.find("Note:") == 0, "62 slots: no note (%s)", n.list_warning.c_str());
+    } catch (const CompileError& e) {
+        CHECK(false, "list timing: %s", e.what());
+    }
+}
+
 // frame { } as a game loop and the frame budget in the simulator
 void frame_values() {
     const std::string scr = "screen bild: 320 x 240 rgb16;\ndata t: local u32[4];\n";
@@ -3033,6 +3067,7 @@ int main() {
     pad_values();
     sprite_values();
     frame_values();
+    list_timing();
     std::printf("%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

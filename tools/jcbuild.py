@@ -164,8 +164,19 @@ def main():
     if a.run is not None:
         mp = base.with_suffix(".map").read_text(encoding="utf-8")
         res = re.search(r"(?:Ergebnisblock|Result block) \$([0-9A-F]+)", mp).group(1)
+        # with a screen: jc_vlate counts fields whose object list was switched only at or after the first display line
+        sym = base.with_suffix(".sym")
+        late = re.search(r"^jc_vlate ([0-9A-F]+)$", sym.read_text(encoding="utf-8"), re.M) if sym.exists() else None
         log = run([jagrun, cof, "--frames", str(a.run), "--dev", "8", "--peek", f"{res},16"]
+                  + (["--peek", f"{late.group(1)},2"] if late else [])
                   + (["--console"] if a.meter else []), timeout=900)
+        if late:
+            m = re.search(r"^0*" + late.group(1).lstrip("0") + r": ([0-9A-F]{2}) ([0-9A-F]{2})", log, re.M | re.I)
+            n = int(m.group(1) + m.group(2), 16) if m else 0
+            log = "\n".join(x for x in log.splitlines() if not (m and x.startswith(m.group(0)))) + "\n"
+            log = (f"WARNING: in {n} of {a.run} fields the object list was switched only at or after the first display "
+                    "line: the picture started late (see the build report: fewer sprite slots or layers)\n" if n else
+                    "object list in time in every field (jc_vlate 0)\n") + log   # the result block stays the last line
         sys.stdout.write(log)
 
 

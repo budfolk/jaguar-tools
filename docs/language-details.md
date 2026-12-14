@@ -122,8 +122,8 @@ buffer (1 to 62). `sprite(i, image, w, h, x, y)` sets sprite i: `image` is DRAM 
 multiple of 4 pixels, pixel value 0 is transparent, a higher i is in front; x and y are signed screen positions, the
 sprite is clipped at all four edges and switched off when it is outside. `sprite_off(i)` hides it. i must be below
 the count. Nothing is drawn or erased: Tom writes a template of four longwords into `scr_spr` (about 136 cycles per
-call with a variable position), the 68000 copies the templates into the object list in every vertical blank (134
-68000 cycles per sprite). A sprite keeps its place until the next `sprite` call. The map file and `--advise` show the
+call with a variable position), the 68000 copies the templates into the object list after the last display line of
+every field (134 68000 cycles per sprite). A sprite keeps its place until the next `sprite` call. The map file and `--advise` show the
 Object Processor time per display line against its budget of about 1610 cycles. Example: `examples/sprites.jc`.
 Not yet: scaled sprites, other depths than 16 bits, sorting by y for long lists (every sprite of the list costs up to 5
 cycles on every line it does not cover).
@@ -136,12 +136,15 @@ the end of the pass and draw into the other buffer next. `break` leaves the loop
 the same with the Object Processor's share of the bus, percent of the field time, waits for the bus, blitter time,
 the most expensive source line, and a warning when the slowest pass does not fit. `tools/framecheck.py X.jc`
 measures the same passes in jagrun. The Object Processor's share counts only for the part of a pass that lies
-in display lines. A pass starts when the 68000 has written the object list in the vertical blank interrupt (until
-then it has the bus before Tom's DRAM accesses): about 1650 cycles without sprites, 216 plus 477 per sprite slot (557
-sorted, 649 scaled); the first display line comes 7.5 lines (12675 cycles) after the interrupt, so with more than
-about 22 slots a pass starts in display lines. There the blitter's time is stretched by the OP's share, and Tom waits
-for the OP at his own DRAM accesses: the OP holds the bus in one block per line, so a pass that loads or stores more
-often than once per block waits for almost the whole block on every line, a sparse one only now and then. Against the console (cycles
+in display lines. A pass starts when the 68000 has written the object list after the last display line of the field
+before (it reports the new frame only then; until then it has the bus before Tom's DRAM accesses): about 1950 cycles
+without sprites, 216 plus 477 per sprite slot (557 sorted, 649 scaled), 2070 more for the joypads. The first display
+line comes 43 half lines (36335 cycles) after that interrupt, so a pass of a few thousand cycles runs entirely in the
+blanking interval. In display lines the blitter's time is stretched by the OP's share, and Tom waits for the OP at his
+own DRAM accesses: the OP holds the bus in one block per line, so a pass that loads or stores more often than once per
+block waits for almost the whole block on every line, a sparse one only now and then. The build warns when the list
+would not be written before the first display line (the picture would start late); jagrun counts such fields in
+`jc_vlate`. Against the console (cycles
 per pass): framelocal in DRAM 1795 predicted, 1793 measured; pad.jc 45201 and 46178 (-2.1 %); sprites.jc
 1579 and 1646 (-4.1 %). While Tom runs, the 68000 of a program with `screen` sleeps in `stop`. The simulator counts fields like the
 vertical blank, so a program that waits on `scr_ctl[1]` or `[2]` and returns gets a prediction as well.
@@ -593,7 +596,7 @@ the names; Tom's side is a 66-longword array `jc_eep` in DRAM ([0..63] the words
 68000 is still writing). The 68000 side (in the generated start code, also callable from C):
 `jc_eep_load` (in jc_init, before Tom starts and before interrupts), `jc_eep_serve` (one step: EWDS after the last
 write, then the first word that differs from its own copy of the chip: EWEN, WRITE, CS), `jc_eep_flush` (all, 11 ms
-per word). With a screen the 68000 calls `jc_eep_serve` once per wake-up in the vertical blank: a field (16.7 ms)
+per word). With a screen the 68000 calls `jc_eep_serve` once per field, after writing the object list: a field (16.7 ms)
 is longer than the programming time, so it never polls the chip. Clock: about 9.5 microseconds per bit in jagrun
 (the datasheet allows 1 microsecond).
 
@@ -762,11 +765,10 @@ scroll at different speeds for parallax; the score is drawn with the blitter onl
 kept in the cartridge EEPROM (word 0, word 1 as its complement for a check). Jerry mixes three 8-bit effects
 (`tools/gen_starfall.py` writes `examples/starfall_data.jc`) and plays the music from `examples/starfall_music.jmt`
 on four more voices; Tom starts the song again when `music_playing()` reports its end.
-Tom's RAM: 3856 of 4048 bytes. Budget per field: 11033 to 11108 cycles predicted (2.5 %), 6400 without the Object
-Processor's share. jagrun (framecheck) shows 11646 to 13270 per pass from pass 3 on (5 to 16 % more). A pass starts
-only about 21000 cycles after the vertical blank interrupt, when the 68000 has written the 32 object slots, and then
-runs in display lines where the two layers, the frame buffer and the sprites hold the bus for 44 % of each line. The
-rest of the gap: Jerry's music and effects in DRAM and the game state, which grows in jagrun from pass 6 on. Either
+Tom's RAM: 3856 of 4048 bytes. Budget per field: 6352 to 6393 cycles predicted (1.4 %), jagrun (framecheck) 6740 to
+7352 per pass from pass 3 on (5 to 14 % more: Jerry's music and effects in DRAM). The 68000 writes the 32 object slots
+after the last display line in about 23500 cycles (two layers 256 lines high are still read below the picture), so a
+pass starts in the blanking interval and ends long before the first display line. Either
 way a pass takes about 3 % of a field: 60 fps in jagrun and on a console.
 
     python tools/jagmusic.py examples/starfall_music.jmt -o examples/starfall_music.jc --name song --rate 16000

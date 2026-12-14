@@ -71,9 +71,19 @@ gpu fn main() -> u32 {
   stub (the images are loaded afterwards), vector $100 = jc_vbl; at the end INT1 = $101, VMODE ($6C7 RGB16, $6C1 CRY16,
   4 cycles per pixel) and 68000 interrupts enabled.
 - Large empty DRAM data (from 1024 long words) is cleared by the blitter (300 KB in under 2 fields instead of 20).
-- jc_vbl (15 half-lines before VDB): clear the latch, `ctl[1] += 1`, buffer from `ctl[0]` to `ctl[2]`, write the list
-  that is not running from the template (YPOS = VDB), switch the link word of the head, INT2 last (OLP never from
-  the 68000, INT2 at the end, otherwise the handler is too late for Tom's wait loop; confirmed on a TV).
+- jc_vbl runs twice per field (`jc_vph`). After the last display line (VI = VDB + 2 x height + 1): set VI to the top
+  first, clear the latch, write the list that is not running from the template (YPOS = VDB) with the sprites, read the
+  joypads, and only then `ctl[1] += 1` and buffer from `ctl[0]` to `ctl[2]`, INT2 last. Tom's pass starts with that
+  report, so Tom and his blitter never compete with the 68000 while it writes the list, and the joypads are those of
+  this field. At the top (VI = VDB - 15): switch the link word of the head to the new list and INT2 at once; if the
+  switch comes at or after VDB, `jc_vlate` counts the field. The OP reads only the list that is running, so writing
+  the other one below is safe; switching the head below would not be (the OP shows an object as soon as VC >= YPOS, so
+  the new list would start in the blanking lines). If writing takes longer than up to the top interrupt, that interrupt
+  waits in the latch and comes right after the rte. OLP never from the 68000.
+- Time for the list: 43 half lines (36335 cycles, NTSC 320 x 240) from the lower interrupt to the first display line.
+  The build reports the estimate (about 1950 cycles, 216 plus 477 per sprite slot, 80 more sorted, 172 more scaled,
+  2070 for the joypads, more with layers taller than the screen) and warns when the list would not be written before
+  the first display line. In jagrun: `jagrun X.cof --agent`, `mem jc_vlate 2` (fields with a late list).
 - Address list (.map): buffers, `NAME_ctl`, lists; C header: `JC_SCREEN_W`, `JC_SCREEN_H`, `JC_DRAM_bild`.
 
 Example examples/picture.jc (8 color stripes, moving bar, 8 frames): jagrun shows 320 x 240, stripes of 30 lines each,
