@@ -459,7 +459,7 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
             const uint32_t a = ((in.rs >= 0 ? r[in.rs] : 0) + 4u * uint32_t(in.idx)) & 0xFFFFFF;
             acc.region = region(a);
             if (acc.region == Region::Rom && !gpu)
-                return fail("Jerry reads the cartridge at " + hx(pc) + ": hangs the console");
+                return fail("Jerry reads the cartridge at " + hx(pc) + ": not allowed (a precaution; let the blitter copy the data to DRAM first)");
             if (acc.region == Region::Dram) {
                 const int64_t row = a >> 11;
                 acc.miss = open_row >= 0 && row != open_row;

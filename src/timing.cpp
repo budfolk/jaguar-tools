@@ -62,7 +62,7 @@ const ExtConsts& ext_consts(bool dsp) {
         2744,   // lat_dram: measured 454.91 / 16 = 28.43
         2736,   // lat_tomio: load B_CMD 453.80 / 16 = 28.36
         1926,   // lat_tomio_word: loadw VC 324.05 / 16 = 20.25
-        0,      // lat_rom: Jerry does not read the cartridge (hangs); the simulator aborts
+        0,      // lat_rom: Jerry does not read the cartridge (a precaution, not measured); the simulator aborts
         0,
         2736,   // lat_other: load GPU RAM 453.71 / 16 = 28.36
         191,    // miss: 485.67 / 16 = 30.35 against 28.43

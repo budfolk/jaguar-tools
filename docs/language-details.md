@@ -25,8 +25,9 @@ Options: `-o X.s`, `--jdb X.jdb`, `--report X.md`, `--harness PREFIX`, `--no-sch
 `jagcc annotate X.jdb < trace`.
 
 Memory: `*dram` and `*io` pointers read and write over the bus. A STORE by Jerry to external memory is
-automatically followed by a load from Jerry's own RAM. Jerry must not read the
-cartridge; the simulator aborts in that case (the console hangs). A `test` must finish 256 iterations before half-line
+automatically followed by a load from Jerry's own RAM. Jerry is not allowed to
+read the cartridge; the simulator aborts in that case. This is a precaution, not a rule of the console: in one port, on a
+Skunkboard and with the blitter texturing from the same cartridge, such reads gave wrong data and crashes. A `test` must finish 256 iterations before half-line
 520, otherwise jagcc reports the error with the cycle count.
 
 Arithmetic:

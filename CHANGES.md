@@ -2,6 +2,10 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## Next version
+
+- jagcc: the message for Jerry reading the cartridge no longer says that the console hangs. It is a precaution: such reads failed in one port, other programs do it without trouble.
+
 ## 20261214-1602
 
 - Display: the 68000 now writes the object list right after the last display line and switches to it just before the picture starts. The list is ready in time even with many sprites or layers (about 36000 instead of 12700 cycles), and Tom's pass starts only when the list is written.

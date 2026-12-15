@@ -277,8 +277,8 @@ Handlers take no arguments and return nothing.
 
 ## Hardware rules the compiler keeps for you
 
-jagcc knows the measured traps of the Jaguar and works around them: Jerry never reads the cartridge (the console
-would hang), a store by Jerry to main memory is followed by a read of his own RAM, Tom waits between reads of
+jagcc knows the measured traps of the Jaguar and works around them: Jerry does not read the cartridge (a
+precaution: such reads failed in one port), a store by Jerry to main memory is followed by a read of his own RAM, Tom waits between reads of
 Jerry's RAM in a loop so the 68000 still gets the bus, the multiply-accumulate chain stays unbroken. When something
 cannot be made safe, the build stops with an error that names the rule.
 
