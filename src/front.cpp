@@ -419,8 +419,6 @@ private:
         f.cpu = next().s == "gpu" ? Cpu::Gpu : Cpu::Dsp;
         if (accept("call")) f.call = true;
         else if (accept("overlay")) {
-            if (f.cpu != Cpu::Gpu)
-                err("overlay fn only on Tom: the blitter loads the code, Jerry cannot drive it (JERRY-BUG 3)");
             f.call = f.overlay = true;
         }
         if (accept("irq")) {
@@ -730,7 +728,7 @@ private:
 
     // `layer NAME: W x H [depth D] [trans];` and `tilemap NAME: tiles TW x TH [depth D] [trans];` after the screen.
     // Every layer takes four slots in NAME_spr before the sprites (pieces when it wraps in x and y).
-    // `camera NAME: focal F [near N] [faces M] [vertices V] [objects K];` after the screen (16 bits per pixel)
+    // `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W];` after the screen (16 bits per pixel)
     void camera(Unit& u) {
         Camera c;
         c.line = peek().line;
@@ -751,6 +749,7 @@ private:
             else if (accept("faces")) c.faces = num("faces");
             else if (accept("vertices")) c.verts = num("vertices");
             else if (accept("objects")) c.objects = num("objects");
+            else if (accept("textures")) c.tex = num("textures");
             else break;
         }
         expect(";");
@@ -759,6 +758,8 @@ private:
         if (c.faces < 1 || c.faces > 4096) err("faces: 1 to 4096 polygons per picture");
         if (c.verts < 3 || c.verts > 16384) err("vertices: 3 to 16384 corners per picture");
         if (c.objects < 1 || c.objects > 1024) err("objects: 1 to 1024 per picture");
+        if (c.tex != 0 && c.tex != 32 && c.tex != 64 && c.tex != 128 && c.tex != 256)
+            err("textures: a width of 32, 64, 128 or 256 pixels (jagobj.py --tex)");
         u.cameras.push_back(c);
     }
 
@@ -2379,6 +2380,30 @@ std::string tok_text(const std::vector<Tok>& ts, size_t a, size_t b) {
     return s;
 }
 
+// sections `//@TAG` up to `//@end`, also nested, kept only if TAG is in `on` (polygons: gouraud, tex, shade, flat;
+// text: num; camera: tex, plain, snd): only what the program calls goes into the engine (Tom's RAM)
+std::string lib_cut(const std::string& src, const std::set<std::string>& on) {
+    std::istringstream in(src);
+    std::string l, out;
+    std::vector<bool> keep{true};
+    while (std::getline(in, l)) {
+        const size_t b = l.find_first_not_of(" \t");
+        const std::string s = b == std::string::npos ? "" : l.substr(b);
+        if (s.rfind("//@", 0) == 0) {
+            const std::string tag = s.substr(3);
+            if (tag == "end") {
+                if (keep.size() > 1) keep.pop_back();
+            } else {
+                keep.push_back(keep.back() && on.count(tag) != 0);
+            }
+            out += "\n";
+            continue;
+        }
+        out += (keep.back() ? l : std::string()) + "\n";
+    }
+    return out;
+}
+
 // 3D basics in jc, lib/jc/camera.jc, placeholders @..@ from the camera declaration
 const char* camera_lib() {
     return
@@ -2386,14 +2411,17 @@ const char* camera_lib() {
         ;
 }
 
-// find `camera NAME: focal F [near N] [faces M] [vertices V] [objects K];` and `screen NAME: W x H` in the token
-// stream and return lib/jc/camera.jc with the values as tokens (empty without a camera or on nonsense: the parser reports it)
+// find `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W];` and `screen NAME: W x H` in the
+// token stream and return lib/jc/camera.jc with the values as tokens (empty without a camera or on nonsense: the parser
+// reports it)
 std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
     auto id = [&](size_t i, const char* s) { return i < ts.size() && ts[i].k == Tok::Id && ts[i].s == s; };
     auto num = [&](size_t i) { return i < ts.size() && ts[i].k == Tok::Num; };
-    int sw = 0, sh = 0, focal = 0, near = 16, faces = 512, verts = 1024, objects = 64, line = 0;
+    int sw = 0, sh = 0, focal = 0, near = 16, faces = 512, verts = 1024, objects = 64, tex = 0, line = 0;
     std::string name;
+    bool snd = false;   // with `sound` Jerry works in portions and mixes in between
     for (size_t i = 0; i + 6 < ts.size(); ++i) {
+        snd |= id(i, "sound") && ts[i + 1].k == Tok::Id && ts[i + 2].s == ":" && num(i + 3);
         if (id(i, "screen") && ts[i + 1].k == Tok::Id && ts[i + 2].s == ":" && num(i + 3) && id(i + 4, "x") && num(i + 5)) {
             sw = int(ts[i + 3].v);
             sh = int(ts[i + 5].v);
@@ -2408,14 +2436,17 @@ std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
                 else if (ts[j].s == "faces") faces = v;
                 else if (ts[j].s == "vertices") verts = v;
                 else if (ts[j].s == "objects") objects = v;
+                else if (ts[j].s == "textures") tex = v;
                 else break;
             }
         }
     }
     if (name.empty() || sw < 2 || sh < 2 || focal < 16 || focal > 1024 || near < 1 || near > 4096 || faces < 1 ||
-        faces > 4096 || verts < 3 || verts > 16384 || objects < 1 || objects > 1024)
+        faces > 4096 || verts < 3 || verts > 16384 || objects < 1 || objects > 1024 ||
+        (tex != 0 && tex != 32 && tex != 64 && tex != 128 && tex != 256))
         return {};
     std::string s = camera_lib();
+    s = lib_cut(s.substr(0, s.find("//@@lib")), {tex ? "tex" : "plain", snd ? "snd" : "quiet"});
     std::string sn;
     for (int k = 0; k < 256; ++k) {
         if (k) sn += k % 16 ? ", " : ",\n    ";
@@ -2423,15 +2454,20 @@ std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
     }
     const int64_t gx = (int64_t(sw) << 16) / focal, gy = (int64_t(sh) << 16) / focal;
     const std::vector<std::pair<std::string, std::string>> sub = {
-        {"@N@", name}, {"@SIN@", sn}, {"@VC@", std::to_string(8 * verts)}, {"@FL@", std::to_string(24 * faces)},
+        {"@N@", name}, {"@SIN@", sn}, {"@VC@", std::to_string(8 * verts)}, {"@FL@", std::to_string((tex ? 40 : 24) * faces)},
         {"@FACES@", std::to_string(faces)}, {"@VERTS@", std::to_string(verts)}, {"@OB@", std::to_string(24 * objects)},
-        {"@OBJECTS@", std::to_string(objects)}, {"@REC@", "96"}, {"@NEAR12@", std::to_string(int64_t(near) << 12)},
+        {"@OBJECTS@", std::to_string(objects)}, {"@REC@", tex ? "160" : "96"}, {"@NEAR12@", std::to_string(int64_t(near) << 12)},
         {"@GX@", std::to_string(gx)}, {"@GY@", std::to_string(gy)}, {"@RZ@", std::to_string(int64_t(focal) << 16)},
         {"@CX@", std::to_string(int64_t(sw / 2) << 16)}, {"@CY@", std::to_string(int64_t(sh / 2) << 16)},
-        {"@W@", std::to_string(sw)}, {"@H@", std::to_string(sh)}};
+        {"@W@", std::to_string(sw)}, {"@H@", std::to_string(sh)},
+        // with textures: a corner in the list is x, y, u, v; in camera space X, Y, Z, u, v
+        {"@TW@", std::to_string(tex)}, {"@WB@", tex ? "16" : "8"}, {"@CL@", tex ? "5" : "3"},
+        {"@CB@", tex ? "20" : "12"}, {"@UO@", tex ? "80" : "48"}, {"@PL@", tex ? "46" : "28"},
+        {"@MIX@", snd ? "mix();" : ""}, {"@CV@", "16"}, {"@CF@", "8"},
+        {"@CS@", "256"}};
     for (const auto& [a, b] : sub)
         for (size_t i = s.find(a); i != std::string::npos; i = s.find(a, i + b.size())) s.replace(i, a.size(), b);
-    std::vector<Tok> out = lex(s.substr(0, s.find("//@@lib")));
+    std::vector<Tok> out = lex(s);
     out.pop_back();  // end mark
     for (Tok& t : out) t.line = line;
     return out;
@@ -2901,30 +2937,6 @@ const char* text_font_lib() {
         ;
 }
 
-// sections `//@TAG` up to `//@end`, also nested, kept only if TAG is in `on` (polygons: gouraud, tex, shade, flat;
-// text: num): only what the program calls goes into the engine (Tom's RAM)
-std::string lib_cut(const std::string& src, const std::set<std::string>& on) {
-    std::istringstream in(src);
-    std::string l, out;
-    std::vector<bool> keep{true};
-    while (std::getline(in, l)) {
-        const size_t b = l.find_first_not_of(" \t");
-        const std::string s = b == std::string::npos ? "" : l.substr(b);
-        if (s.rfind("//@", 0) == 0) {
-            const std::string tag = s.substr(3);
-            if (tag == "end") {
-                if (keep.size() > 1) keep.pop_back();
-            } else {
-                keep.push_back(keep.back() && on.count(tag) != 0);
-            }
-            out += "\n";
-            continue;
-        }
-        out += (keep.back() ? l : std::string()) + "\n";
-    }
-    return out;
-}
-
 // the program text without comments and without the contents of string literals ("text(" in a string calls
 // nothing)
 std::string code_only(const std::string& text) {
@@ -3073,7 +3085,16 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
         for (const Func& f : lib.funcs)
             for (const Func& g : u.funcs)
                 if (g.name == f.name) throw CompileError(g.line, g.name + " is defined by the sound " + s.name);
-        for (Func& f : lib.funcs) u.lib.push_back(std::move(f));
+        for (Func& f : lib.funcs) {
+            // the camera calls mix() too: only once in Jerry's RAM, the same for the music step (two calls in NAME_seq)
+            if (!u.cameras.empty() && (f.name == "mix" || f.name == s.name + "_tick")) {
+                f.call = true;
+                f.line = f.end_line = 1;
+                u.funcs.push_back(std::move(f));
+            } else {
+                u.lib.push_back(std::move(f));
+            }
+        }
     }
     if (!jobs.empty()) {
         // NAME__start/NAME__finish for Tom, jobs() for Jerry
@@ -3130,23 +3151,29 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
                 }
             }
         };
-        bool want = false, gouraud = false, tex = false;
+        bool want = false, flat = false, gouraud = false, tex = false;
         if (!u.cameras.empty()) {
             // 3D basics (inserted before parsing, camera_tokens); Tom draws with quad (flat)
             // look, model, floor, light: embedded, only where called (the part after //@@lib with the same placeholders)
             std::string s = camera_lib();
             s = s.substr(s.find("//@@lib"));
+            s = lib_cut(s.substr(s.find('\n') + 1), {u.cameras[0].tex ? "tex" : "plain"});
             for (size_t i = s.find("@N@"); i != std::string::npos; i = s.find("@N@", i)) s.replace(i, 3, u.cameras[0].name);
             for (size_t i = s.find("@OBJECTS@"); i != std::string::npos; i = s.find("@OBJECTS@", i))
                 s.replace(i, 9, std::to_string(u.cameras[0].objects));
-            add_lib(s, "3D camera (" + u.cameras[0].name + "_look, _model, _floor, _light)");
-            want = true;
+            add_lib(s, "3D camera (" + u.cameras[0].name + "_look, _model, _floor, _light, _textures)");
+            if (!u.cameras[0].tex && calls_name(code, u.cameras[0].name + "_textures"))
+                throw CompileError(u.cameras[0].line, u.cameras[0].name + "_textures needs the texture width in the "
+                                   "declaration: `camera " + u.cameras[0].name + ": ... textures 64;`");
+            want = flat = true;
+            tex = u.cameras[0].tex != 0;
         }
         for (const char* n : {"tri", "quad", "tri_gouraud", "quad_gouraud", "tri_tex", "quad_tex"}) {
             const bool c = called(n);
             want |= c;
             gouraud |= c && std::string(n).find("gouraud") != std::string::npos;
             tex |= c && std::string(n).find("tex") != std::string::npos;
+            flat |= c && std::string(n).find('_') == std::string::npos;
         }
         if (want) {
             std::set<std::string> on;
@@ -3154,6 +3181,7 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
             if (tex) on.insert("tex");
             if (gouraud || tex) on.insert("shade");
             else on.insert("flat");
+            if (flat && (gouraud || tex)) on.insert("mixed");   // plain lines without the divisions
             add_lib(lib_cut(poly_lib(), on), "polygons (tri, quad)");
         }
         const bool numbers = called("num") || called("hex");
@@ -3169,10 +3197,17 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
     }
     {
         // shared overlay loader as soon as there is an overlay (saves about 90 bytes of Tom's RAM per call site)
-        bool ovl = false;
-        for (const Func& f : u.funcs) ovl |= f.overlay;
-        if (ovl) {
-            std::vector<Tok> lt = lex("gpu call fn jc_ovl_load(d: u32, s: u32, c: u32) { __ovl_copy(d, s, c); }\n");
+        // Jerry copies himself, two long words per round (the images are padded to phrases)
+        bool ovl[2] = {false, false};
+        for (const Func& f : u.funcs)
+            if (f.overlay) ovl[f.cpu == Cpu::Dsp] = true;
+        for (int k = 0; k < 2; ++k) {
+            if (!ovl[k]) continue;
+            std::vector<Tok> lt = lex(k == 0 ? "gpu call fn jc_ovl_load(d: u32, s: u32, c: u32) { __ovl_copy(d, s, c); }\n"
+                                             : "dsp call fn jc_ovl_load_j(d: u32, s: u32, c: u32) {\n"
+                                               "    var q: *local u32 = d;\n    var p: *dram u32 = s;\n    var n: u32 = c;\n"
+                                               "    while n != 0 {\n        let a = p[0];\n        let b = p[1];\n        p += 8;\n"
+                                               "        q[0] = a;\n        q[1] = b;\n        q += 8;\n        n -= 2;\n    }\n}\n");
             for (Tok& tk : lt) tk.line = 0;
             Unit l;
             Parser q(std::move(lt), HotMap{});

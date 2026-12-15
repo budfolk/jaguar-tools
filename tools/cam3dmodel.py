@@ -5,7 +5,8 @@ polygon model of tools/polymodel.py for the quads. Independent of jagcc and jagr
 
 render(img, W, H, cam, objects, focal, near=16, faces=512, verts=1024, light=(0, 11585, -11585), ambient=64)
 cam = (x, y, z, yaw, pitch); objects = [(words, x, y, z, yaw)], words = the model data of tools/jagobj.py; yaw 256
-marks a floor (cam_floor).
+marks a floor (cam_floor). textures = the words of a texture table (cam_textures), tw = its width in the declaration
+(0: camera without textures, models are drawn in their colours).
 Returns the number of polygons drawn.
 """
 import math
@@ -40,7 +41,9 @@ def mac(*p):
 
 
 def render(img, W, H, cam, objects, focal, near=16, faces=512, verts=1024, light=(0, 11585, -11585), ambient=64,
-           stats=None):
+           stats=None, textures=None, tw=0):
+    table = pixels_of(textures) if textures and tw and textures[1] == tw else None
+    levels = textures[0] if table else 0
     NEAR12 = near << 12
     GX = (W << 16) // focal
     GY = (H << 16) // focal
@@ -102,8 +105,10 @@ def render(img, W, H, cam, objects, focal, near=16, faces=512, verts=1024, light
             vc.append((x, y, z, sx, sy_, code))
         # faces
         fb = 4 + 4 * nv
+        stride = 10 + words[3]
+        lv = levels if words[3] else 0
         for k in range(nf):
-            f = words[fb + 10 * k: fb + 10 * k + 10]
+            f = words[fb + stride * k: fb + stride * k + stride]
             if not (mac(f[6], e[0], f[7], e[1], f[8], e[2]) > f[9] and len(polys) < faces):
                 continue
             n = f[0]
@@ -115,15 +120,16 @@ def render(img, W, H, cam, objects, focal, near=16, faces=512, verts=1024, light
                 cand &= c[5]
             if cand != 0:
                 continue
+            uv = [(((f[12 + j] >> 16) & 0xFFFF) << 8, (f[12 + j] & 0xFFFF) << 8) if lv else (0, 0) for j in range(n)]
             zmin = min(c[2] for c in cs)
             zmax = max(c[2] for c in cs)
             if stats is not None:
                 stats["clipped"] = stats.get("clipped", 0) + (cor != 0)
                 stats["near"] = stats.get("near", 0) + (cor & 1 != 0)
             if cor == 0:
-                pts = [(c[3], c[4]) for c in cs]
+                pts = [(c[3], c[4]) + uv[j] for j, c in enumerate(cs)]
             else:
-                pts = clip([(c[0], c[1], c[2]) for c in cs], cor, NEAR12, GX, GY, RZ, CX, CY)
+                pts = clip([(c[0], c[1], c[2]) + uv[j] for j, c in enumerate(cs)], cor, NEAR12, GX, GY, RZ, CX, CY)
             dif = mac(f[6], lt[0], f[7], lt[1], f[8], lt[2]) >> 20
             dif = max(dif, 0)
             sh = ambient + (mul16(256 - ambient, dif) >> 8)
@@ -131,28 +137,43 @@ def render(img, W, H, cam, objects, focal, near=16, faces=512, verts=1024, light
             cr = mul16((col >> 11) & 31, sh) >> 8
             cb = mul16((col >> 6) & 31, sh) >> 8
             cg = mul16(col & 63, sh) >> 8
+            tex = None
+            if lv and f[11] != 0:
+                at = f[10] + max(((mul16(lv, sh) + 128) >> 8) - 1, 0) * f[11] * 8
+                tex = table[at // 2: at // 2 + f[11] * 4]
+                if stats is not None:
+                    stats["textured"] = stats.get("textured", 0) + 1
             key = s32(zmin + zmax) >> 13
             key = max(0, min(32767, key))
             if w > 255:
                 key = 32767
             keys.append(((32767 - key) << 16) | len(polys))
-            polys.append((pts if len(pts) >= 3 else [], (cr << 11) | (cb << 6) | cg))
+            polys.append((pts if len(pts) >= 3 else [], (cr << 11) | (cb << 6) | cg, tex))
     if stats is not None:
         stats.setdefault("clipped", 0)
         stats.setdefault("near", 0)
+        stats.setdefault("textured", 0)
     order = sorted(keys, key=lambda e: (e >> 16) & 0x7FFF)
     drawn = 0
     for e in order:
-        pts, col = polys[e & 0xFFFF]
+        pts, col, tex = polys[e & 0xFFFF]
         nn = len(pts)
         k = 1
         while k + 1 < nn:
             c3 = pts[k + 2] if k + 2 < nn else pts[k + 1]
             q = [pts[0], pts[k], pts[k + 1], c3]
-            draw(img, W, H, 16, [(x, y, 0, 0) for x, y in q], "flat", col)
+            if tex:
+                draw(img, W, H, 16, q, "tex", tex=tex, tw=tw)
+            else:
+                draw(img, W, H, 16, q, "flat", col)
             k += 2
         drawn += nn >= 3
     return drawn
+
+
+def pixels_of(words):
+    """a texture table as 16-bit pixels"""
+    return [p for w in words for p in ((w >> 16) & 0xFFFF, w & 0xFFFF)]
 
 
 def clip(src, cor, NEAR12, GX, GY, RZ, CX, CY):
@@ -175,12 +196,12 @@ def clip(src, cor, NEAR12, GX, GY, RZ, CX, CY):
                         out.append(pa)
                     if (da > 0 and db < 0) or (da < 0 and db > 0):
                         t = fxdiv(da, s32(da - db))
-                        out.append(tuple(s32(pa[c] + fxmul(s32(pb[c] - pa[c]), t)) for c in range(3)))
+                        out.append(tuple(s32(pa[c] + fxmul(s32(pb[c] - pa[c]), t)) for c in range(5)))
                 pa, da = pb, db
             src = out
         bit <<= 1
     pts = []
-    for x, y, z in src:
+    for x, y, z, u, v in src:
         rz = fxdiv(RZ, z)
-        pts.append((s32(CX + fxmul(x, rz)), s32(CY - fxmul(y, rz))))
+        pts.append((s32(CX + fxmul(x, rz)), s32(CY - fxmul(y, rz)), u, v))
     return pts

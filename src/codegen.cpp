@@ -1668,7 +1668,10 @@ private:
     // Overlays: if g is not already in the overlay area, the blitter copies its image from DRAM there
     // (through the write mirror +$8000, 2.56 clocks per longword) and Tom waits until it is idle.
     void overlay_load(const Func& g) {
-        const int ra = sym_const("jc_ovl_cur", "loaded overlay");
+        // Jerry must not drive the blitter (JERRY-BUG 3) and copies his image himself (jc_ovl_load_j)
+        const bool tom = f_.cpu == Cpu::Gpu;
+        const std::string loader = tom ? "jc_ovl_load" : "jc_ovl_load_j";
+        const int ra = sym_const(tom ? "jc_ovl_cur" : "jc_ovl_cur_j", "loaded overlay");
         const int t = newv();
         emit(mk(Op::LOAD, ra, t));
         const int k = sym_const("jc_ovlid_" + g.name, "overlay number");
@@ -1676,19 +1679,20 @@ private:
         const int ld = new_block(), skip = new_block();
         term_cond(cc::EQ, skip, ld, int(cur().ins.size()) - 1);
         start(ld);
-        const int rdst = sym_const("jc_ovl_areaw", "overlay area via the write mirror");
+        const int rdst = tom ? sym_const("jc_ovl_areaw", "overlay area via the write mirror")
+                             : sym_const("jc_ovl_area_j", "overlay area");
         const int rsrc = sym_const("jc_ovl_" + g.name, "image in DRAM");
-        const int rcnt = sym_const("jc_ovlc_" + g.name, "one line, longwords");
+        const int rcnt = tom ? sym_const("jc_ovlc_" + g.name, "one line, longwords") : sym_const("jc_ovln_" + g.name, "longwords");
         // one shared loader (a real call, once in Tom's RAM) instead of the blitter instructions at every call site
         emit(mk(Op::MOVE, rdst, 0));
         emit(mk(Op::MOVE, rsrc, 1));
         emit(mk(Op::MOVE, rcnt, 2));
-        Ins c = mk(Op::CALL, -1, -1, int32_t(call_clobber("jc_ovl_load")));
-        c.sym = "jc_ovl_load";
+        Ins c = mk(Op::CALL, -1, -1, int32_t(call_clobber(loader)));
+        c.sym = loader;
         c.idx = 3;
         c.note = "load the overlay";
         emit(c);
-        mf_.calls.push_back("jc_ovl_load");
+        mf_.calls.push_back(loader);
         Ins s = mk(Op::STORE, ra, k);
         s.note = "overlay loaded";
         emit(s);

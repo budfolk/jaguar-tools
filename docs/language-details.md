@@ -50,12 +50,15 @@ RAM: a call costs about 20 cycles (tests/ruf.jc). Recursion, also across several
 live across a call are spilled to bank 1 by jagcc: every function gets its own area there, callees below,
 callers above.
 
-Overlays (Tom only): `gpu overlay fn name(...)` is a real call whose code does not stay in
+Overlays: `gpu overlay fn name(...)` is a real call whose code does not stay in
 local RAM. All overlays share one area behind the fixed code (as large as the largest one); their images lie in DRAM
 behind the data. Before every call the caller checks the word `jc_ovl_cur`: if another overlay is in the area, the
 blitter copies the image through the write mirror (2.56 cycles per long word) and Tom waits. Calling the
-same overlay several times in a row loads it only on the first call. An overlay does not call an overlay, a `test`
-calls an overlay only through a caller; Jerry has no overlays (he does not drive the blitter, JERRY-BUG 3).
+same overlay several times in a row loads it only on the first call. An overlay does not call an overlay, also not through a `call fn`
+(jagcc reports both), a `test`
+calls an overlay only through a caller. `dsp overlay fn` does the same in Jerry's RAM; he must not drive the
+blitter (JERRY-BUG 3) and copies the code himself with loads and stores (`jc_ovl_load_j`), so a change of overlay
+costs him more: load them for steps that run for a while, not in an inner loop.
 
 Blitter (Tom only):
 - `blit_copy(dest, src, n)`: copy n long words (n even, 2 to 65534; addresses aligned to 8 bytes, `data` is aligned
@@ -479,7 +482,7 @@ sees it, loads the arguments, calls `f` and writes result and job number back. J
 job. Without an own `dsp_main` the compiler makes one that runs `jobs()` (with `sound` also `mix()`) forever; with an
 own `dsp_main` call `jobs()` in its loop. One job per function at a time; arguments are `u32`, `i32`, `bool` or
 `*dram` pointers (a pointer into Jerry's local RAM means nothing to Tom). A long job holds up `mix()`: keep jobs
-shorter than one sound block, or split them.
+shorter than one sound block, or split them and call `mix()` in between, as the built-in camera does.
 
 Prediction: the simulator runs Tom's `main` and, at each `start`, Jerry's job on the DRAM state of that moment; Tom
 sees Jerry's writes 68 + 37 + handler + job cycles later (2b.1). Bus contention between Tom and Jerry is not in the
@@ -696,7 +699,7 @@ of their numbers): 76480 of 76480 pixels equal for both.
 ## 3D camera: `camera`
 
 ```
-camera cam: focal 160 [near 16] [faces 512] [vertices 1024] [objects 64];
+camera cam: focal 160 [near 16] [faces 512] [vertices 1024] [objects 64] [textures W];
 ```
 
 One camera per program, after the screen. `focal` is the distance of the screen in pixels (160 at 320 pixels wide
@@ -736,13 +739,59 @@ more corners and non-flat quads into triangles and scales (`--scale S`, `--fit N
 Cost (jagrun, `examples/village.jc`: field, 4 houses, 6 trees, about 140 faces of which about 45 visible): 20
 pictures per second (a new picture every 3 fields). Per picture Jerry computes for about 13.5 ms, Tom draws for
 about 23.5 ms and the blitter fills for 12.3 ms; Jerry and Tom overlap only when the program gives Tom other work
-while Jerry computes. RAM: Jerry 6.8 of 8 KB (with a `sound` there is less room), Tom 3.9 of 4 KB with the polygon
+while Jerry computes. RAM: Jerry 3.0 of 8 KB, Tom 3.9 of 4 KB with the polygon
 engine and the example's own code; `cam_draw` itself is 154 bytes.
+
+### Camera and sound
+
+The five steps of the geometry (objects, corners, faces, clipping, sorting) are overlays and share one place in
+Jerry's RAM, so there is room for the mixer, the music player or your own jobs: `examples/village.jc` uses 3056 of 8128
+bytes, `examples/street.jc` with textures, 6 voices and music 6872. With a `sound` every step works in small portions
+(one object, 16 corners, 8 faces, one polygon to clip, 256 sort keys) and Jerry calls `mix()` after each.
+
+A sound block must last longer than the mixer plus the longest portion with its overlay load. The build warns when a
+block leaves less than 35000 cycles besides the mixer. Tried in jagrun: 35800 cycles (22050 Hz, 6 voices, music,
+block 64) without a wrong sample, 22000 cycles with drop-outs. Then take a lower rate, fewer voices or a longer block.
+Jerry mixes during the geometry and reads the samples from DRAM while Tom draws, so sound costs pictures:
+`examples/street.jc` draws 9.6 pictures per second over its flight, 11.3 without sound.
+
+### Textured models
+
+`textures W` (32, 64, 128 or 256, the width of every picture) brings `cam_textures(table)` and the textured painter
+with it. `tools/jagobj.py` reads `vt` and the `map_Kd` pictures (PNG) and writes the models and one texture table; all
+models of a program go into one call, so that shared pictures are stored once. Without `textures`, or before
+`cam_textures`, the same models are drawn in the mean colours of their pictures (a cheap version for far objects in
+another program, or to compare the speed).
+
+- Light: the blitter cannot darken an rgb16 texture, so the table holds each picture at several brightness levels
+  (`--shades`, default 4: 1/4, 1/2, 3/4, 1) and Jerry picks the nearest for each face. Memory: W x height x 2 x levels
+  bytes, 32 KB for 64 x 64 with four levels.
+- Repeated pictures (u, v outside 0..1): the converter cuts the face along the borders, since the blitter does not wrap
+  a texture in this mode. A wall with 4 x 3 repeats becomes 12 faces; for large areas draw the repeats into the picture.
+- Affine textures: u, v run linearly on the screen. Large faces seen at a steep angle bend; `--split N` cuts faces until
+  no edge is longer than N units. At the near plane u, v are cut in camera space, so a cut itself adds no error.
+- `faces` counts after cutting. A list entry needs 160 instead of 96 bytes (512 faces: 80 KB).
+- The painter is an overlay: `cam_draw` must not be called from an overlay (jagcc reports it). Your own overlays share
+  its space in Tom's RAM (about 1 KB): put the setup of the scene there, as `examples/street.jc` does.
+- Transparent pixels of a picture are drawn opaque.
+
+Model format with textures: header `[3]` = 6, sixteen longs per face: `[10]` place in the table in bytes, `[11]` bytes / 8
+of one level (0 = face without texture), `[12..15]` u << 16 | v per corner (8.8 texels). Table: `[0]` levels, `[1]`
+width, `[2..3]` 0, then the pictures, each from dark to full brightness.
+
+Cost (jagrun, the scene of `examples/street.jc` without its music: three cottages, four crates, two trees, ground):
+the first eight pictures 1 570 000 to 1 680 000 cycles; over the whole flight 11.3 pictures per second, close walls
+cost the most. Before the overlays the same scene took 890 000 to 980 000 cycles in plain colours against
+1 520 000 to 1 620 000 with textures. Prediction of jagcc 13 % above jagrun; with music 7 to 12 % below, because Jerry's
+mixing is not in it.
 
 `tools/cam3dcheck.py` builds four scenes (a turned cube, the village from above, the camera close to a house so that
 walls and the field cross the near plane, the camera low over the field) and the last picture of the flight in
 `examples/village.jc`, and compares them pixel by pixel with its own model (`tools/cam3dmodel.py`, the same integer
-steps in Python): 5 pictures, 382400 of 382400 pixels equal, 23 polygons clipped of which 11 at the near plane.
+steps in Python): 5 pictures, 382400 of 382400 pixels equal, 23 polygons clipped of which 11 at the near plane. Five
+more scenes check the textures (turned crate, repeated pictures beside plain models, walls across the near plane, cut
+faces, textured models without `textures`), three run again with music (the geometry in portions): 13 pictures, 994240
+of 994240 pixels equal. The music of `examples/street.jc` is the same with and without `cam_draw`, sample by sample.
 
 ## A 3D example: `examples/cube.jc`
 

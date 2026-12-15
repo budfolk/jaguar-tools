@@ -1225,9 +1225,37 @@ void overlay_values() {
         }
         CHECK(err, "overlay: no error for %s", what);
     };
-    fails_with("dsp overlay fn d(x: u32) -> u32 { return x; }\n", "overlay on Jerry");
+    // Jerry loads his overlays himself (without the blitter), per run twice a and twice b
+    for (bool autov : {false, true}) {
+        try {
+            Unit u = parse("oj.jc", "dsp overlay fn a(x: u32) -> u32 { return x * 3 + 1; }\n"
+                                    "dsp overlay fn b(x: u32, y: u32) -> u32 { return (x ^ y) + 0x12345; }\n"
+                                    "dsp fn c(x: u32) -> u32 {\n    var s: u32 = x;\n    for i in 0..2 {\n        s += a(i);\n"
+                                    "        s += b(s, i);\n    }\n    return s;\n}\ntest c(5);\n");
+            std::vector<Compiled> fs;
+            if (autov) fs = compile_auto(u, {});
+            else {
+                for (const Func& f : u.funcs) fs.push_back(compile_func(u, f, {}));
+                settle_calls(u, fs);
+            }
+            const Harness h = make_harness(u, fs, Cpu::Dsp);
+            uint32_t s = 5;
+            for (uint32_t i = 0; i < 2; ++i) {
+                s += i * 3 + 1;
+                s += (s ^ i) + 0x12345;
+            }
+            CHECK(h.preds[1].r0_first == s, "overlay on Jerry: %u instead of %u", h.preds[1].r0_first, s);
+            CHECK(h.preds[1].first.st.blits == 0 && h.text.find("jc_ovl_area_j") != std::string::npos,
+                  "overlay on Jerry: loads without the blitter");
+        } catch (const CompileError& e) {
+            CHECK(false, "overlay on Jerry: %s", e.what());
+        }
+    }
     fails_with("gpu overlay fn a(x: u32) -> u32 { return x; }\ngpu overlay fn b(x: u32) -> u32 { return a(x); }\n",
                "overlay calls overlay");
+    fails_with("gpu overlay fn a(x: u32) -> u32 { return x; }\ngpu call fn m(x: u32) -> u32 { return a(x); }\n"
+               "gpu overlay fn b(x: u32) -> u32 { return m(x); }\n",
+               "overlay calls overlay through a call fn");
     fails_with("gpu overlay fn a(x: u32) -> u32 { return x; }\ntest a(1);\n", "test on an overlay");
 }
 
@@ -2005,6 +2033,9 @@ void text_values() {
                             "screen s: 320 x 240 rgb16;\ncamera c: focal 8;\ngpu fn main() -> u32 { return 0; }\n",
                             "screen s: 320 x 240 rgb16;\ncamera c: focal 160 near 0;\ngpu fn main() -> u32 { return 0; }\n",
                             "screen s: 320 x 240 rgb16;\ncamera c: focal 160;\ncamera d: focal 160;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\ncamera c: focal 160 textures 48;\ngpu fn main() -> u32 { return 0; }\n",
+                            "screen s: 320 x 240 rgb16;\ncamera c: focal 160;\ndata t: dram u32[4];\n"
+                            "gpu fn main() -> u32 { c_textures(t); return 0; }\n",
                             "screen s: 320 x 240 rgb16;\ncamera c: focal 160 faces 5000;\ngpu fn main() -> u32 { return 0; }\n"}) {
         try {
             Unit u = parse("bad.jc", bad);
@@ -2033,6 +2064,35 @@ void text_values() {
               "camera: build (near 32 = $20000 in 20.12)");
     } catch (const CompileError& e) {
         CHECK(false, "camera: %s", e.what());
+    }
+    // with `textures`: entries with u, v, the painter as an overlay with both kinds, plain lines without divisions
+    try {
+        Unit u = parse("ct.jc", "screen s: 320 x 240 rgb16;\ncamera cam: focal 160 faces 100 vertices 300 objects 8 textures 64;\n"
+                                "data m: dram i32[4] = { 0, 0, 0, 0 };\ndata t: dram u32[4] = { 4, 64, 0, 0 };\n"
+                                "gpu overlay fn world() {\n    cam_look(0, 100, 0 - 500, 3, 250);\n    cam_model(m, 0, 0, 0, 7);\n}\n"
+                                "gpu fn main() -> u32 {\n    cam_textures(t);\n    world();\n    cam_draw(s);\n    return 0;\n}\n");
+        bool fl = false, paint = false;
+        for (const Data& d : u.data) fl |= d.name == "cam_fl" && d.count == 40 * 100;
+        for (const Func& f : u.funcs) paint |= f.name == "cam_paint" && f.overlay;
+        CHECK(u.cameras.size() == 1 && u.cameras[0].tex == 64 && fl && paint, "camera with textures: data and painter");
+        std::vector<Compiled> fs = compile_auto(u, {});
+        const Build b = make_build(u, fs, {}, "ct.jc");
+        CHECK(b.asm_text.find("jc_oimg_cam_paint") != std::string::npos, "camera with textures: overlay image");
+    } catch (const CompileError& e) {
+        CHECK(false, "camera with textures: %s", e.what());
+    }
+    // plain and shaded in the same program: the step across the line only for the shaded ones
+    for (const char* kind : {"tri_gouraud(s, 320, 240, v, $100);", "tri_tex(s, 320, 240, 16, v, t, 64);"}) {
+        try {
+            Unit u = parse("mix.jc", std::string("screen s: 320 x 240 rgb16;\ndata t: dram u32[2048];\ndata v: local i32[16];\n"
+                                                 "gpu fn main() -> u32 {\n    tri(s, 320, 240, 16, v, $F800);\n    ") +
+                                         kind + "\n    return 0;\n}\n");
+            std::vector<Compiled> fs = compile_auto(u, {});
+            make_build(u, fs, {}, "mix.jc");
+            CHECK(true, "mixed polygons");
+        } catch (const CompileError& e) {
+            CHECK(false, "mixed polygons %s: %s", kind, e.what());
+        }
     }
     // for loop with an i32 bound from memory: the signed compare must not flip the bound
     {

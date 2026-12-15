@@ -3,7 +3,12 @@ compares the pictures pixel by pixel with tools/cam3dmodel.py: a turned cube, th
 (field, house, trees) from above, the camera so close to the house that walls and the field cross the near plane and
 the guard band, and the camera low over the field (the field reaches the horizon). Every scene must actually need
 what it tests: the check counts clipped polygons and polygons whose order matters in the model.
-Also checks that jagobj.py makes examples/village_data.jc again from the OBJ files.
+The same with textures: a crate, cottages with repeated bricks and tiles beside models in plain colours, a wall
+across the near plane, cut faces (--split), and textured models without `textures` in their mean colours.
+With a `sound` the geometry works in portions with the mixer in between: the village near the house and the
+textured street again with music playing, and the music of examples/street.jc sample by sample against the same program
+without cam_draw.
+Also checks that jagobj.py makes examples/village_data.jc and street_data.jc again from the OBJ files.
 
 Usage: python tools/cam3dcheck.py [--work DIR] [--keep]      jagrun from $JAGRUN, bin/ beside tools/ or build/release
 """
@@ -11,6 +16,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +55,26 @@ SCENES = {
     "low": ((0, 30, -1400, 6, 0), [("field", 0, 0, 0, 0), ("tree", -200, 0, 600, 0), ("house", 300, 0, 200, 64)]),
 }
 
+# textured scenes: texture width of the camera declaration (0 = none), camera, objects; "cut_" models with --split 100
+TEXTURED = {
+    "tcrate": (64, (0, 130, -260, 0, 240), [("crate", 0, 0, 0, 40)]),
+    "tstreet": (64, (60, 260, -700, 4, 246), [("field", 0, 0, 300, 0), ("cottage", 0, 0, 300, 20),
+                                             ("cottage", -620, 0, 700, 220), ("crate", -330, 0, 40, 10),
+                                             ("crate", -310, 120, 60, 25), ("tree", 560, 0, -120, 0)]),
+    "tnear": (64, (150, 110, 10, 232, 250), [("field", 0, 0, 300, 0), ("cottage", 0, 0, 300, 20),
+                                             ("crate", 60, 0, 90, 12)]),
+    "tcut": (64, (200, 120, -100, 240, 250), [("cut_cottage", 0, 0, 300, 20), ("cut_crate", 120, 0, 60, 30)]),
+    "tplain": (0, (60, 260, -700, 4, 246), [("field", 0, 0, 300, 0), ("cottage", 0, 0, 300, 20),
+                                            ("crate", -330, 0, 40, 10)]),
+}
+
+SOUND = ("near", "tstreet", "tnear")   # these again with a sound playing
+
+
+def samples(path):
+    with wave.open(str(path)) as w:
+        return w.readframes(w.getnframes())
+
 
 def find_jagrun():
     for c in [os.environ.get("JAGRUN"), HERE.parent / "bin" / "jagrun.exe", HERE.parent / "bin" / "jagrun",
@@ -62,26 +88,30 @@ def model_words(path, scale=1.0, colour="C0C0C0"):
     c = int(colour, 16)
     v, f = jagobj.read_obj(str(path), jagobj.rgb16(((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255))
     pts, out, r = jagobj.convert(v, f, scale)
-    words = [len(pts), len(out), r, 0]
-    for p in pts:
-        words += [p[0], p[1], p[2], 0]
-    for q, col, nn, d in out:
-        words += [len(q), col] + (q + [0])[:4] + list(nn) + [d]
-    return pts, out, r, words
+    return pts, out, r, flat(pts, out, r)
 
 
-def program(scene):
-    (cx, cy, cz, yaw, pitch), objs = SCENES[scene]
-    lines = ["screen scr: 320 x 240 rgb16;", f"camera cam: focal {FOCAL};", 'import "models.jc";', "",
-             "gpu fn main() -> u32 {", "    var done: u32 = 0;", "    frame {", "        if done == 0 {",
-             f"            blit_fill(scr, 38400, ${SKY:04X}{SKY:04X});",
-             f"            cam_look({cx}, {cy}, {cz}, {yaw}, {pitch});"]
+def flat(pts, out, r):
+    return [w for row in jagobj.model_rows(pts, out, r) for w in row]
+
+
+def program(cam, objs, tex=0, models="models.jc", sound=False):
+    cx, cy, cz, yaw, pitch = cam
+    lines = ["screen scr: 320 x 240 rgb16;", *(["sound snd: 22050 voices 6 music 4;", 'import "music_data.jc";'] if sound else []),
+             f"camera cam: focal {FOCAL}{f' textures {tex}' if tex else ''};",
+             f'import "{models}";', "",
+             # with textures the list of objects goes into an overlay (Tom's RAM), cam_draw stays in main
+             "gpu overlay fn world() {" if tex or sound else "gpu call fn world() {",
+             f"    blit_fill(scr, 38400, ${SKY:04X}{SKY:04X});", *(["    music_play(tune);"] if sound else []),
+             f"    cam_look({cx}, {cy}, {cz}, {yaw}, {pitch});"]
     for m, x, y, z, w in objs:
         if m == "field":
-            lines.append(f"            cam_floor({m}, {x}, {y}, {z});")
+            lines.append(f"    cam_floor({m}, {x}, {y}, {z});")
         else:
-            lines.append(f"            cam_model({m}, {x}, {y}, {z}, {w});")
-    lines += ["            cam_draw(scr);", "            done = 1;", "        }", "    }", "    return 0;", "}"]
+            lines.append(f"    cam_model({m}, {x}, {y}, {z}, {w});")
+    lines += ["}", "", "gpu fn main() -> u32 {", *(["    cam_textures(tex);"] if tex else []), "    var done: u32 = 0;",
+              "    frame {", "        if done == 0 {", "            world();", "            cam_draw(scr);",
+              "            done = 1;", "        }", "    }", "    return 0;", "}"]
     return "\n".join(lines) + "\n"
 
 
@@ -120,26 +150,54 @@ def main():
     if data != (EX / "village_data.jc").read_text(encoding="utf-8"):
         sys.exit("cam3dcheck: jagobj.py does not make examples/village_data.jc again")
     print("data: jagobj.py makes examples/village_data.jc again byte for byte")
+    r = subprocess.run([sys.executable, str(HERE / "jagobj.py")] + [str(EX / f"{m}.obj") for m in
+                       ("field", "cottage", "crate", "tree")] + ["--textures", "street_tex"], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("cam3dcheck: jagobj.py failed\n" + r.stdout + r.stderr)
+    street = r.stdout
+    if street != (EX / "street_data.jc").read_text(encoding="utf-8"):
+        sys.exit("cam3dcheck: jagobj.py does not make examples/street_data.jc again")
+    print("data: jagobj.py makes examples/street_data.jc again byte for byte")
+    # the textured models with one table, as jagobj.py converts them together
+    maps, text = {}, []
+    read = {m: jagobj.read_obj(str(EX / f"{m}.obj"), 0xFFFF, maps) for m in ("cottage", "crate")}
+    jagobj.load_textures(maps, 64, 4)
+    for m, (v, f) in read.items():
+        for name, size in ((m, None), (f"cut_{m}", 100)):
+            pts, out, r = jagobj.convert(v, f, 1.0, maps, size)
+            words[name] = flat(pts, out, r)
+            text.append(jagobj.jc_text(name, m, pts, out, r))
+    words["table"] = jagobj.table_words(maps, 64, 4)
+    plain = (work / "models.jc").read_text(encoding="utf-8")
+    (work / "tmodels.jc").write_text(plain + "\n".join(text) + jagobj.table_text("tex", maps, 64, 4), encoding="utf-8",
+                                     newline="\n")
     jr = find_jagrun()
     total = 0
-    for scene in SCENES:
-        src = work / f"{scene}.jc"
-        src.write_text(program(scene), encoding="utf-8", newline="\n")
+    (work / "music_data.jc").write_text((EX / "music_data.jc").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    for run in list(SCENES) + list(TEXTURED) + [f"{s}_music" for s in SOUND]:
+        scene = run.removesuffix("_music")
+        tex, cam, objs = TEXTURED[scene] if scene in TEXTURED else (0,) + SCENES[scene]
+        src = work / f"{run}.jc"
+        src.write_text(program(cam, objs, tex, "tmodels.jc" if scene in TEXTURED else "models.jc",
+                               run != scene), encoding="utf-8",
+                       newline="\n")
         r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(src)], capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"cam3dcheck: {scene}: build failed\n" + r.stdout + r.stderr)
-        shot = work / f"{scene}.png"
-        r = subprocess.run([str(jr), str(work / "build" / f"{scene}.cof"), "--frames", "30", "--shot", str(shot)],
+        shot = work / f"{run}.png"
+        r = subprocess.run([str(jr), str(work / "build" / f"{run}.cof"), "--frames", "30", "--shot", str(shot)],
                            capture_output=True, text=True)
         if r.returncode or not shot.exists():
             sys.exit(f"cam3dcheck: {scene}: jagrun failed\n{r.stdout}{r.stderr}")
-        cam, objs = SCENES[scene]
         img = [SKY] * (SW * SH)
         stats = {}
         n = render(img, SW, SH, cam, [(words[m], x, y, z, 256 if m == "field" else w) for m, x, y, z, w in objs], FOCAL,
-                   stats=stats)
-        total += compare(scene, shot, img)
-        print(f"{scene}: all {SW * (SH - 1)} pixels equal to the model ({n} polygons, {stats['clipped']} clipped, "
+                   stats=stats, textures=words["table"], tw=tex)
+        if (stats["textured"] > 0) != (tex > 0):
+            sys.exit(f"cam3dcheck: {scene}: {stats['textured']} textured polygons in the model")
+        total += compare(run, shot, img)
+        print(f"{run}: all {SW * (SH - 1)} pixels equal to the model ({n} polygons, {stats['textured']} textured, "
+              f"{stats['clipped']} clipped, "
               f"{stats['near']} at the near plane)")
     # the example: the last picture of the flight
     (work / "village.jc").write_text((EX / "village.jc").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
@@ -158,7 +216,26 @@ def main():
     total += compare("village.jc", shot, img)
     print(f"village.jc: last picture of the flight, all {SW * (SH - 1)} pixels equal to the model ({n} polygons, "
           f"{stats['clipped']} clipped, {stats['near']} at the near plane)")
-    print(f"cam3dcheck: {len(SCENES) + 1} pictures, {total} pixels equal")
+    # the music of examples/street.jc must be the same with and without the camera's work on Jerry
+    (work / "street_data.jc").write_text(street, encoding="utf-8", newline="\n")
+    text = (EX / "street.jc").read_text(encoding="utf-8")
+    wavs = []
+    for name, t in (("street", text), ("street_quiet", text.replace("        cam_draw(p);\n", ""))):
+        (work / f"{name}.jc").write_text(t, encoding="utf-8", newline="\n")
+        r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(work / f"{name}.jc")], capture_output=True, text=True)
+        if r.returncode or "can drop out" in r.stdout:
+            sys.exit(f"cam3dcheck: {name}.jc: build failed\n" + r.stdout + r.stderr)
+        wavs.append(work / f"{name}.wav")
+        subprocess.run([str(jr), str(work / "build" / f"{name}.cof"), "--frames", "1200", "--wav", str(wavs[-1])],
+                       capture_output=True, text=True)
+    a, b = samples(wavs[0]), samples(wavs[1])
+    n = min(len(a), len(b))   # the recordings may end a few samples apart
+    same = a[:n] == b[:n] and abs(len(a) - len(b)) <= 64
+    if not same or not any(a) or text.count("        cam_draw(p);\n") != 1:
+        n = sum(a[i:i + 4] != b[i:i + 4] for i in range(0, min(len(a), len(b)), 4))
+        sys.exit(f"cam3dcheck: street.jc: {n} of {len(a) // 4} sound samples differ with the camera")
+    print(f"street.jc: {n // 4} sound samples equal with and without the camera")
+    print(f"cam3dcheck: {len(SCENES) + len(TEXTURED) + len(SOUND) + 1} pictures, {total} pixels equal")
 
 
 def village_camera(n):

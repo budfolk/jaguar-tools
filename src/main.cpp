@@ -801,6 +801,14 @@ SoundBudget sound_budget(const Unit& u0, ParseFn reparse, CompileFn compile, con
                       "ERROR: %d voices do not fit into Jerry at this rate (%.0f %%); use at most %d, a lower rate or "
                       "fewer voices.\n", s.voices, share * 100.0, fit);
         out.report += b;
+    } else if (!u0.cameras.empty() && s.block * per_sample * (1.0 - share) < 35000.0) {
+        // the camera mixes between its portions; with 35800 free cycles per block the sound stayed the same in jagrun,
+        // with 22000 samples were lost (a portion with the load of its overlay)
+        std::snprintf(b, sizeof b,
+                      "WARNING: next to the camera the sound can drop out: a block leaves Jerry %.0f cycles besides "
+                      "the mixer, a portion of the 3D geometry can take up to 35000. Use a lower rate, fewer voices or "
+                      "a longer block (`block %d`).\n", s.block * per_sample * (1.0 - share), 2 * s.block);
+        out.report += b;
     }
     return out;
 }
@@ -1097,7 +1105,8 @@ int main(int argc, char** argv) {
                         std::string r = rep;
                         while (!r.empty() && r.back() == '\n') r.pop_back();
                         if (!r.empty()) m += "  smaller variants tried: " + r + "\n";
-                        m += e.dsp ? "  ways out: move work to Tom or put large local data into DRAM"
+                        m += e.dsp ? "  ways out: mark rarely called functions `dsp overlay fn` (loaded from DRAM when called), "
+                                     "move work to Tom, or put large local data into DRAM"
                                    : "  ways out: mark rarely called functions `gpu overlay fn` (loaded from DRAM when "
                                      "called), move work to Jerry, or put large local data into DRAM";
                         m += "; jagcc --report shows cycles per function";

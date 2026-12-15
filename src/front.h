@@ -93,7 +93,7 @@ struct Func {
     // two timer interrupts or sample rate in Hz for i2s (0 = no setting)
     int irq = -1;
     uint32_t period = 0;
-    bool overlay = false;  // `gpu overlay fn`: code in DRAM, loaded by the blitter before the call
+    bool overlay = false;  // `overlay fn`: code in DRAM, loaded before the call (Tom: by the blitter, Jerry himself)
     bool call = false;  // `gpu call fn`: really called instead of embedded
 };
 
@@ -178,10 +178,10 @@ struct Layer {
     int ppp() const { return 64 / bits; }   // pixels per phrase
 };
 
-// `camera NAME: focal F [near N] [faces M] [vertices V] [objects K];` 3D basics (lib/jc/camera.jc)
+// `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W];` 3D basics (lib/jc/camera.jc)
 struct Camera {
     std::string name;
-    int focal = 0, near = 16, faces = 512, verts = 1024, objects = 64;
+    int focal = 0, near = 16, faces = 512, verts = 1024, objects = 64, tex = 0;   // tex: texture width, 0 = none
     int line = 0;
 };
 

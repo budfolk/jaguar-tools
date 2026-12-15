@@ -203,6 +203,9 @@ gpu call fn poly_row() -> u32 {
             o[1] = row;
             o[2] = xr - xl;
             //@shade
+            //@mixed
+            if st[3] != 0 {
+            //@end
             // start values and slopes across the row from the left edge, then both edges one row on
             var le: *local i32 = poly_s;
             le += l;
@@ -274,6 +277,9 @@ gpu call fn poly_row() -> u32 {
                         k += 1;
                     }
                 }
+            }
+            //@end
+            //@mixed
             }
             //@end
             //@end

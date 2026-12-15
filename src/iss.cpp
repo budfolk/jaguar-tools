@@ -90,6 +90,8 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
     constexpr uint32_t kBCmd = 0xF02238;
     // which overlay is in the overlay area (0 none, -1 destroyed); the blitter loads it from its image
     int resident = 0;
+    uint32_t ovl_copied = 0;       // bytes Jerry has written into the area one after the other
+    const uint32_t ovl_cur = p.labels.count("jc_ovl_cur_j") ? p.labels.at("jc_ovl_cur_j") : 0;
     const uint32_t ovl_lo = p.ovl_area, ovl_hi = p.ovls.empty() ? p.ovl_area : p.end;
     auto region = [&](uint32_t a) {
         a &= 0xFFFFFF;
@@ -388,6 +390,20 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
         if (a >= ram0 && a + 4 <= ram0 + ram_n) {
             const uint32_t o = a - ram0;
             for (int b = 0; b < 4; ++b) ram[o + uint32_t(b)] = uint8_t(v >> (24 - 8 * b));
+            if (!gpu && !p.ovls.empty()) {  // Jerry loads his overlays with STORE and then enters the number
+                if (a >= ovl_lo && a < ovl_hi && (pc < ovl_lo || pc >= ovl_hi)) {
+                    ovl_copied = a == ovl_lo ? 4 : a == ovl_lo + ovl_copied ? ovl_copied + 4 : 0;
+                    resident = -1;
+                } else if (a == ovl_cur && v) {
+                    resident = -1;
+                    for (const Overlay& ov : p.ovls)
+                        if (uint32_t(ov.id) == v && ovl_copied >= ov.bytes) resident = ov.id;
+                    if (resident > 0)  // long words (spill slots) of the overlay into the RAM
+                        for (const Line& l : p.lines)
+                            if (l.ovl == resident && l.k == Line::K::Long)
+                                for (uint32_t b = 0; b < 4; ++b) ram[l.addr - ram0 + b] = uint8_t(uint32_t(l.value) >> (24 - 8 * b));
+                }
+            }
             return true;
         }
         ext[a] = v;

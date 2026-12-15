@@ -50,6 +50,7 @@ struct Program {
     uint32_t end = 0;
     std::vector<Overlay> ovls;
     uint32_t ovl_area = 0;      // start of the overlay area (after assign; end = end of the area)
+    const char* ovl_sfx() const { return cpu == Cpu::Dsp ? "_j" : ""; }   // jc_ovl_area_j etc. for Jerry
     uint32_t ovl_img_base = 0;  // first image in DRAM (phrase boundary)
     // Frame budget in the simulator. vbl_ctl: address of NAME_ctl (0 = no screen); the simulator counts there
     // a field every 442780 cycles like the VBL ([1] counter, [2] displayed buffer). frame_*_line: lines of the

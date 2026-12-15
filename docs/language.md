@@ -34,10 +34,10 @@ gpu fn name(a: u32, b: i32) -> u32 { ... }   // runs on Tom
 dsp fn name(...) -> u32 { ... }              // runs on Jerry
 fn name(...) -> u32 { ... }                  // Tom or Jerry: the compiler picks the faster (with start/finish)
 gpu call fn name(...)                        // a real call instead of inlining (saves local RAM)
-gpu overlay fn name(...)                     // code loaded from DRAM when called (Tom only)
+gpu overlay fn name(...)                     // code loaded from DRAM when called; also dsp overlay fn
 ```
 
-Overlays share one place in Tom's RAM. **An overlay cannot call another overlay**: call them one after the other from
+Overlays share one place in Tom's RAM (those of Jerry one in his). **An overlay cannot call another overlay**: call them one after the other from
 `main` or from a normal function. Switching costs about 2.6 cycles per longword; calling the same one again is free.
 
 - `gpu fn main()` and `dsp fn dsp_main()` without arguments are the entry points of a program.
@@ -181,7 +181,7 @@ quad_tex(image, width, height, depth, v, tex, twidth);
 
 ```
 screen scr: 320 x 240 rgb16 double;
-camera cam: focal 160;                 // [near 16] [faces 512] [vertices 1024] [objects 64]
+camera cam: focal 160;                 // [near 16] [faces 512] [vertices 1024] [objects 64] [textures 64]
 import "village_data.jc";              // models from tools/jagobj.py (OBJ files)
 
 cam_light(x, y, z, ambient);           // direction toward the light (length 16384) and ambient light 0..256
@@ -198,6 +198,11 @@ cam_draw(image);                       // Jerry: turn, project, cull, clip, sort
 - Limits of the silicon in the design: corners in camera space stay within 16 bits (objects further than 32767
   units from the camera are left out); `faces` and `vertices` per picture.
 - `tools/jagobj.py MODEL.obj [--scale S] [-o MODEL.jc]` writes a model; colours from the `.mtl` file.
+- Textured models: `camera cam: focal 160 textures 64;`, convert all models in one call
+  (`tools/jagobj.py A.obj B.obj --textures pics -o models.jc`, pictures from `map_Kd FILE.png`) and call
+  `cam_textures(pics);` once. Faces without a picture stay plain. Call `cam_draw` from `main` or a `call fn`, not from
+  an overlay. Example: `examples/street.jc`, about 10 to 12 pictures per second with music.
+- `sound` and `music` work next to the camera: Jerry mixes between small portions of the geometry.
 - Cost (examples/village.jc, 11 objects, about 140 faces, 320 x 240): 20 pictures per second. Example:
   `examples/village.jc`; details in language-details.md.
 

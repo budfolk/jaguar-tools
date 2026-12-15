@@ -89,8 +89,8 @@ void Program::assign() {
         labels["jc_ovlid_" + o.func] = uint32_t(o.id);
     }
     if (img > kDramDataEnd) throw CompileError(0, "overlay images no longer fit into the DRAM data area");
-    labels["jc_ovl_area"] = ovl_area;
-    labels["jc_ovl_areaw"] = ovl_area + 0x8000;  // write mirror
+    labels[std::string("jc_ovl_area") + ovl_sfx()] = ovl_area;
+    if (cpu == Cpu::Gpu) labels["jc_ovl_areaw"] = ovl_area + 0x8000;  // write mirror
     end = ovl_area + maxb;
 }
 
@@ -132,8 +132,9 @@ std::string Program::text(const Unit* u) const {
     for (const ExtData& d : ext)
         o << d.name << "\t.equ\t" << hex(d.addr) << "\t; DRAM, " << 4 * d.v.size() << " bytes\n";
     if (!ovls.empty()) {
-        o << "jc_ovl_area\t.equ\t" << hex(ovl_area) << "\t; overlay area\n"
-          << "jc_ovl_areaw\t.equ\t" << hex(ovl_area + 0x8000) << "\t; the same via the write mirror\n";
+        o << "jc_ovl_area" << ovl_sfx() << "\t.equ\t" << hex(ovl_area) << "\t; overlay area\n";
+        if (cpu == Cpu::Gpu)
+            o << "jc_ovl_areaw\t.equ\t" << hex(ovl_area + 0x8000) << "\t; the same via the write mirror\n";
         for (const Overlay& v : ovls)
             o << "jc_ovl_" << v.func << "\t.equ\t" << hex(v.img) << "\t; image in DRAM, " << v.bytes << " bytes\n"
               << "jc_ovlc_" << v.func << "\t.equ\t" << hex(0x10000u | (v.bytes / 4)) << "\n"
@@ -568,6 +569,23 @@ void settle_calls(const Unit& u, std::vector<Compiled>& fs) {
     };
     for (const Compiled& c : fs)
         if (!state[c.src->name]) dfs(c.src->name);
+    // an overlay that loads another one through a resident function would return into foreign code
+    std::map<std::string, std::string> loads;   // function -> overlay it calls (also indirectly)
+    std::function<std::string(const std::string&)> overlay_below = [&](const std::string& n) -> std::string {
+        if (auto it = loads.find(n); it != loads.end()) return it->second;
+        std::string r;
+        for (const std::string& g : fs[at.at(n)].mf.calls) {
+            r = fs[at.at(g)].src->overlay ? g : overlay_below(g);
+            if (!r.empty()) break;
+        }
+        return loads[n] = r;
+    };
+    for (const Compiled& c : fs)
+        if (c.src->overlay)
+            if (const std::string o = overlay_below(c.src->name); !o.empty())
+                throw CompileError(c.src->line, c.src->name + ": an overlay cannot call " + o +
+                                                    " through another function: both live in the same area. Call it "
+                                                    "from main or a call fn");
     for (const Compiled& c : fs) bank_base_map().erase(c.src->name);
     for (int round = 0; round < 12; ++round) {
         for (const Compiled& c : fs) clobber_map()[c.src->name] = clobber_of(c.mf);
@@ -710,7 +728,7 @@ void append_overlays(Program& p, const std::vector<Compiled>& fs, Cpu cpu, uint3
     if (!any) return;
     p.comment("overlays: loaded overlay, 0 = none");
     p.align4();
-    p.label("jc_ovl_cur");
+    p.label(std::string("jc_ovl_cur") + p.ovl_sfx());
     p.longw(0);
     p.ovl_img_base = (after + 7) & ~7u;
     for (const Compiled& c : fs) {

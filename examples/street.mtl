@@ -1,0 +1,15 @@
+# materials of the textured 3D example (street.jc)
+newmtl front
+Kd 1 1 1
+map_Kd front.png
+newmtl bricks
+Kd 1 1 1
+map_Kd bricks.png
+newmtl tiles
+Kd 1 1 1
+map_Kd tiles.png
+newmtl crate
+Kd 1 1 1
+map_Kd crate.png
+newmtl eaves
+Kd 0.35 0.22 0.14

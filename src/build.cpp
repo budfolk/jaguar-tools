@@ -867,7 +867,10 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
             if (in_skip && (l.k == Line::K::Label || l.k == Line::K::Long)) continue;
             p.lines.push_back(l);
         }
-        append_overlays(p, fs, cpu, scr ? b.olist + 2 * scr->list_bytes() + 16 : b.result + 16);  // behind the result block and object lists  // jc_ovl_cur before jc_end (jc_init loads it with 0)
+        uint32_t after = scr ? b.olist + 2 * scr->list_bytes() + 16 : b.result + 16;
+        for (const Program& o : b.progs)  // Jerry's images behind Tom's
+            for (const Overlay& v : o.ovls) after = std::max(after, v.img + v.bytes);
+        append_overlays(p, fs, cpu, after);  // behind the result block and object lists  // jc_ovl_cur before jc_end (jc_init loads it with 0)
         p.align4();
         p.label("jc_end_" + T);
         p.assign();
@@ -1259,7 +1262,7 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
           << "\t.68000\n";
         for (const Overlay& v : p.ovls)
             s << "\t.phrase\njc_oimg_" << v.func << ":\t; overlay " << v.id << ", loaded before every call\n\t."
-              << T << "\n\t.org\tjc_ovl_area\n" << p.ovl_text(&u, v.id) << "\t.68000\n";
+              << T << "\n\t.org\tjc_ovl_area" << p.ovl_sfx() << "\n" << p.ovl_text(&u, v.id) << "\t.68000\n";
     }
     s << "\n\t.bss\n" << va.bss << (u.uses_eeprom ? "\t.long\njc_eepc:\n\t.ds.w\t64\t; the words in the chip\njc_eepw:\n\t.ds.w\t1\t; a word is programming\n" : "")
       << "\t.long\njc_stack:\n\t.ds.b\t4096\njc_stack_top:\n";

@@ -163,7 +163,7 @@ Harness make_harness(const Unit& u, const std::vector<Compiled>& fs, Cpu cpu) {
         const std::string K = std::to_string(k);
         p.comment(t ? "--- test " + K + ": " + t->text : "--- test " + K + ": empty loop, " + std::to_string(npass[size_t(k)]) + " passes");
         if (!ovl.empty()) {  // every test starts without a loaded overlay, like the simulator
-            p.ins(Isym(Op::MOVEI, "jc_ovl_cur", 29));
+            p.ins(Isym(Op::MOVEI, std::string("jc_ovl_cur") + p.ovl_sfx(), 29));
             p.ins(I(Op::MOVEQ, -1, 28, 0));
             p.ins(I(Op::STORE, 29, 28));
         }
@@ -339,7 +339,7 @@ Harness make_harness(const Unit& u, const std::vector<Compiled>& fs, Cpu cpu) {
       << "\t.68000\n";
     for (const Overlay& v : p.ovls)
         o << "\t.phrase\njc_oimg_" << v.func << ":\t; overlay " << v.id << "\n\t" << (gpu ? ".gpu" : ".dsp")
-          << "\n\t.org\tjc_ovl_area\n" << p.ovl_text(&u, v.id) << "\t.68000\n";
+          << "\n\t.org\tjc_ovl_area" << p.ovl_sfx() << "\n" << p.ovl_text(&u, v.id) << "\t.68000\n";
     for (const ExtData& d : p.ext) {
         o << "\t.long\njc_dinit_" << d.name << ":\t; initial values of " << d.name << " (DRAM $" << d.addr << ")\n";
         for (size_t k = 0; k < d.v.size(); k += 8) {

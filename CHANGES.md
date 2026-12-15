@@ -2,9 +2,13 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
-## Next version
+## 20261215-1747
 
+- 3D camera: textured models. `camera ... textures W` draws OBJ models with pictures; `jagobj.py` reads texture coordinates and PNG files and puts several models into one texture table. New example: `street.jc`.
+- Sound and music now work next to the 3D camera. Jerry mixes between small portions of the geometry; the build warns when the sound settings leave too little time.
+- New: `dsp overlay fn`. Jerry can load rarely used functions from DRAM too. The camera now uses about 3 KB of his RAM instead of 7.8 KB.
 - jagcc: the message for Jerry reading the cartridge no longer says that the console hangs. It is a precaution: such reads failed in one port, other programs do it without trouble.
+- In the emulator, blits with SRCSHADE follow the console in more cases: the colour compare in phrase mode looks at the brightened pixel, and SRCSHADE without Z buffering adds the increment or the destination data register as measured.
 
 ## 20261214-1602
 
