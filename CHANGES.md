@@ -2,6 +2,13 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261215-2043
+
+- Fixed: longs that Jerry writes to main memory or to Tom's RAM could arrive damaged on a real console, with the upper half in both halves, depending on the code around the write. In 3D scenes models jumped. Emulators do not show it. **Please rebuild programs that use Jerry.** Older packages are affected too.
+- Fixed: a loop around `mac()` could end after its first pass.
+- The safe write costs time: the `street.jc` example now runs at about 9 pictures per second with music on the console (10.6 before).
+- The simulator in jagcc reports Jerry writes that lack the safe read.
+
 ## 20261215-1747
 
 - 3D camera: textured models. `camera ... textures W` draws OBJ models with pictures; `jagobj.py` reads texture coordinates and PNG files and puts several models into one texture table. New example: `street.jc`.

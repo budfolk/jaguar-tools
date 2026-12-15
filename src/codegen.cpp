@@ -34,6 +34,7 @@ struct Val {
     Type ty;
     bool lit = false;   // number without its own type
     int idx = -1;       // address = reg (r14/r15) + 4 idx, for load/store only
+    bool own = false;   // address certainly in Jerry's own registers or RAM (a field behind a known pointer)
 };
 
 struct VarInfo {
@@ -951,7 +952,11 @@ private:
 
     Val index_addr(const Val& p, const Val& i) {
         if (p.ty.k != Type::Ptr) err("[] needs a pointer");
-        if (i.is_const) return binop("+", p, konst(i.c * 4));
+        if (i.is_const) {
+            Val v = binop("+", p, konst(i.c * 4));
+            v.own = jerry_own(p, i.c * 4);
+            return v;
+        }
         Val t = tempv(own(i), Type{Type::U32});
         emit(mk(Op::SHLQ, -1, t.reg, 2));
         return binop("+", p, t);
@@ -971,20 +976,39 @@ private:
         return tempv(r, Type{p.ty.elem});
     }
 
+    // does the address certainly lie in Jerry's own range ($F1A000 to $F1CFFF)? Only for constants and for pointers
+    // written exactly once (otherwise kconst_ holds only for one of the ways after a branch)
+    bool jerry_own(const Val& p, int64_t off = 0) const {
+        if (p.own) return true;
+        uint32_t a;
+        if (f_.cpu != Cpu::Dsp || !known_addr(p, a)) return false;
+        if (!p.is_const) {
+            auto d = mf_.vdef.find(p.reg);
+            if (d != mf_.vdef.end() && d->second == Op::Count) return false;
+        }
+        const int64_t t = int64_t(a) + off;
+        return t >= 0xF1A000 && t < 0xF1D000;
+    }
+
+
     // If Tom reads Jerry's local RAM in a tight loop while Jerry is working (measured on hardware),
     // the 68000 gets no bus anymore (pause 0 and 2: no instruction, 4: about 4 %, 8: about 40 %, 16: about 80 % of its
     // polls of pause 32). If the loop waits for something from the 68000, the Jaguar stands still. jagcc puts the pause before
     // every load by Tom from $F1B000..$F1CFFF in a loop if the address is known; with an unknown address
     // (pointer from data) it cannot see this: note in language.md.
     static constexpr int kJerryPause = 16;
+    // address of a pointer if it is known at compile time
+    bool known_addr(const Val& p, uint32_t& a) const {
+        if (p.is_const) a = uint32_t(p.c);
+        else if (auto it = kconst_.find(p.reg); it != kconst_.end()) a = it->second;
+        else return false;
+        if (p.idx > 0) a += 4u * uint32_t(p.idx);
+        return true;
+    }
     void jerry_ram_pause(const Val& p) {
         if (f_.cpu != Cpu::Gpu || depth_ == 0 || p.ty.space != Space::Io) return;
         uint32_t a;
-        if (p.is_const) a = uint32_t(p.c);
-        else if (auto it = kconst_.find(p.reg); it != kconst_.end()) a = it->second;
-        else return;
-        if (p.idx > 0) a += 4u * uint32_t(p.idx);
-        if (a < 0xF1B000 || a >= 0xF1D000) return;
+        if (!known_addr(p, a) || a < 0xF1B000 || a >= 0xF1D000) return;
         const int cnt = newv();
         Ins m = mk(Op::MOVEQ, -1, cnt, kJerryPause);
         m.note = "pause before Tom reads Jerry's RAM in a loop (a tight loop stops the whole Jaguar)";
@@ -1068,19 +1092,31 @@ private:
         i.width = uint8_t(width);
         if (p.idx > 0) i.idx = int8_t(p.idx);
         if (f_.cpu == Cpu::Dsp && p.ty.space != Space::Local) {
-            // Jerry's longword STORE to the outside: without a load after it the lower word gets the value of the upper
-            // (measured: 93 % wrong with 6 nop after it, 0.1 % with 4 instructions). A load from own RAM directly
-            // after it protects fully and costs 1 clock. Also applies to *io (Tom's RAM affected).
-            const int la = o_.hoist ? hoist(0xF1B000) : fresh_const(0xF1B000);
+            // Jerry's long word STORE to the outside: without a following load the low word gets the value of the high one
+            // (93 % wrong with 6 nops after it, 0.1 % with 4 instructions). To DRAM: read the same address back (measured
+            // on the console: a load from his own RAM does not protect at every distance between stores, read back 0
+            // errors at 16 distances). Registers behind *io do not always allow a read back: there a load from DRAM
+            // address 0 (into Tom's RAM 0 errors at 12 distances). Jerry's own registers ($F1A000 to $F1CFFF, sound
+            // output) do not use the bus: there the load from his own RAM is enough.
+            const bool back = p.ty.space == Space::Dram;
+            const bool own = !back && jerry_own(p);
+            const uint32_t from = own ? 0xF1B000 : 0;
+            const int la = back ? i.rs : o_.hoist ? hoist(from) : fresh_const(from);
             i.glue = true;
             i.note = "external Jerry STORE, load follows";
             emit(i);
             Ins g = mk(Op::LOAD, la, newv());
+            if (!own) g.space = uint8_t(Space::Dram);
+            if (back) {
+                g.width = i.width;
+                g.idx = i.idx;
+            }
             g.guard = true;
-            g.note = "protects the preceding STORE";
+            g.note = back ? "read back, protects the preceding STORE" : "protects the preceding STORE";
             emit(g);
-            mf_.guards.push_back("line " + std::to_string(line_) + ": load from local RAM right after Jerry's STORE to " +
-                                 std::string(space_name(p.ty.space)) + " (it waits until the STORE has left the bus: about 18 cycles)");
+            mf_.guards.push_back("line " + std::to_string(line_) + ": " +
+                                 (back ? "read back" : own ? "load from local RAM" : "load from DRAM") + " right after Jerry's STORE to " +
+                                 std::string(space_name(p.ty.space)) + " (it waits until the STORE has left the bus)");
             return;
         }
         emit(i);

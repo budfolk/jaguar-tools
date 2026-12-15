@@ -1225,6 +1225,35 @@ void overlay_values() {
         }
         CHECK(err, "overlay: no error for %s", what);
     };
+    // imultn sets flags: the compare of the loop must not be moved in front of it (the loop ended after one pass)
+    for (Cpu cpu : {Cpu::Gpu, Cpu::Dsp}) {
+        const std::string w = cpu == Cpu::Gpu ? "gpu" : "dsp";
+        Unit u = parse("mf.jc", "data ex: local u32[8];\n" + w + " fn f(a: i32, b: i32) -> u32 {\n"
+                                "    for i in 0..8 { ex[i] = mac(a, i, b, 3); }\n    var s: u32 = 0;\n"
+                                "    for i in 0..8 { s = s * 2 + ex[i]; }\n    return s;\n}\ntest f(7, 5);\n");
+        std::vector<Compiled> fs;
+        for (const Func& f : u.funcs) fs.push_back(compile_func(u, f, {}));
+        const Harness h = make_harness(u, fs, cpu);
+        uint32_t s = 0;
+        for (uint32_t i = 0; i < 8; ++i) s = s * 2 + 7 * i + 15;
+        CHECK(h.preds[1].r0_first == s, "mac in a loop (%s): %u instead of %u", w.c_str(), h.preds[1].r0_first, s);
+    }
+    // Jerry's STORE to DRAM reads the same address back, through *io a long word from DRAM
+    {
+        Unit u = parse("rb.jc", "struct S { a: u16, b: u16 }\ndata w: dram u32[8];\ndata r: dram S[4];\n"
+                                "dsp fn f(v: u32, p: *io u32) { w[1] = v; w[2] = v + 1; r[1].b = v; p[0] = v; }\n");
+        const Compiled c = compile_func(u, u.funcs[0], {});
+        int back = 0, io = 0, bad = 0;
+        for (size_t k = 0; k < c.lines.size(); ++k) {
+            if (c.lines[k].k != Line::K::Ins || c.lines[k].ins.op != Op::STORE) continue;
+            const Ins& st = c.lines[k].ins;
+            const Ins* ld = k + 1 < c.lines.size() && c.lines[k + 1].k == Line::K::Ins ? &c.lines[k + 1].ins : nullptr;
+            if (!ld || ld->op != Op::LOAD || ld->space != uint8_t(Space::Dram)) ++bad;
+            else if (st.space == uint8_t(Space::Dram)) (ld->rs == st.rs && ld->idx == st.idx && ld->width == st.width ? back : bad)++;
+            else ++io;
+        }
+        CHECK(back == 3 && io == 1 && bad == 0, "Jerry's STORE: %d read back, %d io, %d open", back, io, bad);
+    }
     // Jerry loads his overlays himself (without the blitter), per run twice a and twice b
     for (bool autov : {false, true}) {
         try {

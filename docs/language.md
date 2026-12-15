@@ -201,7 +201,7 @@ cam_draw(image);                       // Jerry: turn, project, cull, clip, sort
 - Textured models: `camera cam: focal 160 textures 64;`, convert all models in one call
   (`tools/jagobj.py A.obj B.obj --textures pics -o models.jc`, pictures from `map_Kd FILE.png`) and call
   `cam_textures(pics);` once. Faces without a picture stay plain. Call `cam_draw` from `main` or a `call fn`, not from
-  an overlay. Example: `examples/street.jc`, about 10 to 12 pictures per second with music.
+  an overlay. Example: `examples/street.jc`, about 9 pictures per second with music.
 - `sound` and `music` work next to the camera: Jerry mixes between small portions of the geometry.
 - Cost (examples/village.jc, 11 objects, about 140 faces, 320 x 240): 20 pictures per second. Example:
   `examples/village.jc`; details in language-details.md.
@@ -283,7 +283,7 @@ Handlers take no arguments and return nothing.
 ## Hardware rules the compiler keeps for you
 
 jagcc knows the measured traps of the Jaguar and works around them: Jerry does not read the cartridge (a
-precaution: such reads failed in one port), a store by Jerry to main memory is followed by a read of his own RAM, Tom waits between reads of
+precaution: such reads failed in one port), a store by Jerry to main memory is followed by a read of the same address, Tom waits between reads of
 Jerry's RAM in a loop so the 68000 still gets the bus, the multiply-accumulate chain stays unbroken. When something
 cannot be made safe, the build stops with an error that names the rule.
 

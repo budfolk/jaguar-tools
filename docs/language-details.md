@@ -25,7 +25,10 @@ Options: `-o X.s`, `--jdb X.jdb`, `--report X.md`, `--harness PREFIX`, `--no-sch
 `jagcc annotate X.jdb < trace`.
 
 Memory: `*dram` and `*io` pointers read and write over the bus. A STORE by Jerry to external memory is
-automatically followed by a load from Jerry's own RAM. Jerry is not allowed to
+automatically followed by a load over the bus: `*dram` reads the same address back, `*io` reads address 0 in main
+memory, because reading a register back can have side effects. A load from Jerry's own RAM is not enough: measured on
+the console, longwords came out with the upper half in both halves, depending on the distance between stores. Only
+stores to a known address in Jerry's own registers keep the cheap load. Jerry is not allowed to
 read the cartridge; the simulator aborts in that case. This is a precaution, not a rule of the console: in one port, on a
 Skunkboard and with the blitter texturing from the same cartridge, such reads gave wrong data and crashes. A `test` must finish 256 iterations before half-line
 520, otherwise jagcc reports the error with the cycle count.
@@ -745,15 +748,15 @@ engine and the example's own code; `cam_draw` itself is 154 bytes.
 ### Camera and sound
 
 The five steps of the geometry (objects, corners, faces, clipping, sorting) are overlays and share one place in
-Jerry's RAM, so there is room for the mixer, the music player or your own jobs: `examples/village.jc` uses 3056 of 8128
-bytes, `examples/street.jc` with textures, 6 voices and music 6872. With a `sound` every step works in small portions
+Jerry's RAM, so there is room for the mixer, the music player or your own jobs: `examples/village.jc` uses 3064 of 8128
+bytes, `examples/street.jc` with textures, 6 voices and music 6808. With a `sound` every step works in small portions
 (one object, 16 corners, 8 faces, one polygon to clip, 256 sort keys) and Jerry calls `mix()` after each.
 
 A sound block must last longer than the mixer plus the longest portion with its overlay load. The build warns when a
 block leaves less than 35000 cycles besides the mixer. Tried in jagrun: 35800 cycles (22050 Hz, 6 voices, music,
 block 64) without a wrong sample, 22000 cycles with drop-outs. Then take a lower rate, fewer voices or a longer block.
 Jerry mixes during the geometry and reads the samples from DRAM while Tom draws, so sound costs pictures:
-`examples/street.jc` draws 9.6 pictures per second over its flight, 11.3 without sound.
+`examples/street.jc` draws 9.2 pictures per second over its flight, 11.3 without sound; on the console 9.0 with sound.
 
 ### Textured models
 
@@ -780,7 +783,7 @@ of one level (0 = face without texture), `[12..15]` u << 16 | v per corner (8.8 
 width, `[2..3]` 0, then the pictures, each from dark to full brightness.
 
 Cost (jagrun, the scene of `examples/street.jc` without its music: three cottages, four crates, two trees, ground):
-the first eight pictures 1 570 000 to 1 680 000 cycles; over the whole flight 11.3 pictures per second, close walls
+over the whole flight 11.3 pictures per second, close walls
 cost the most. Before the overlays the same scene took 890 000 to 980 000 cycles in plain colours against
 1 520 000 to 1 620 000 with textures. Prediction of jagcc 13 % above jagrun; with music 7 to 12 % below, because Jerry's
 mixing is not in it.

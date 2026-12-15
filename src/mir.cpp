@@ -40,7 +40,8 @@ const OpInfo kInfo[] = {
     {"mirror", Form::R, false, true, true, true, WClass::Alu, 1, 0, 0, false, true},
     {"normi", Form::RR, true, false, true, true, WClass::Alu, 1, 0, 0, true, true},
     // MAC chain: imultn/imacn read two registers and write the accumulator, resmac writes it back
-    {"imultn", Form::RR, true, true, false, false, WClass::None, 1, 0, 0, true, true},
+    // imultn sets Z, N and C: a compare must not be moved in front of it
+    {"imultn", Form::RR, true, true, false, true, WClass::None, 1, 0, 0, true, true},
     {"imacn", Form::RR, true, true, false, false, WClass::None, 1, 0, 0, true, true},
     {"resmac", Form::R, false, false, true, false, WClass::Alu, 1, 0, 0, true, true},
     {"move", Form::RR, true, false, true, false, WClass::Move, 1, 0, 0, true, true},

@@ -489,8 +489,9 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
                 res.hw.push_back("REMAIN read before the quotient was read, at " + hx(L.addr) + " (" + L.func +
                                  " line " + std::to_string(in.line) + ")");
         }
-        if (jerry_store_open && !(in.op == Op::LOAD || in.op == Op::LOADW))
-            res.hw.push_back("Jerry STORE without a following load at " + hx(L.addr) + " (" + L.func + " line " +
+        // a load from his own RAM does not protect reliably, it has to go over the bus
+        if (jerry_store_open && !((in.op == Op::LOAD || in.op == Op::LOADW) && acc.region != Region::Local))
+            res.hw.push_back("Jerry STORE without a following load over the bus at " + hx(L.addr) + " (" + L.func + " line " +
                              std::to_string(in.line) + ")");
         if (!gpu) {
             int rr[4];
