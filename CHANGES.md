@@ -8,6 +8,8 @@ What changed in each version of the tools package, newest first. Every program s
 - Fixed: a loop around `mac()` could end after its first pass.
 - The safe write costs time: the `street.jc` example now runs at about 9 pictures per second with music on the console (10.6 before).
 - The simulator in jagcc reports Jerry writes that lack the safe read.
+- Emulator and jagrun: Super Fast mode is faster.
+- Fixed: in Super Fast mode the GPU could stay asleep when the blitter stopped on a collision.
 
 ## 20261215-1747
 
