@@ -510,7 +510,7 @@ IssResult run_iss(const Program& p, const std::string& from, const std::string& 
                 }
             }
         }
-        jerry_store_open = !gpu && in.op == Op::STORE &&
+        jerry_store_open = !gpu && in.op == Op::STORE && in.width != 2 &&
                            (acc.region == Region::Dram || acc.region == Region::OtherRam);
         const IssueInfo is = st.commit(in, taken, memop ? &acc : nullptr);
         now = is.at;

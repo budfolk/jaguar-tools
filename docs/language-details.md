@@ -28,7 +28,8 @@ Memory: `*dram` and `*io` pointers read and write over the bus. A STORE by Jerry
 automatically followed by a load over the bus: `*dram` reads the same address back, `*io` reads address 0 in main
 memory, because reading a register back can have side effects. A load from Jerry's own RAM is not enough: measured on
 the console, longwords came out with the upper half in both halves, depending on the distance between stores. Only
-stores to a known address in Jerry's own registers keep the cheap load. Jerry is not allowed to
+stores to a known address in Jerry's own registers keep the cheap load. Word stores (`storew`) to main memory were always
+right and need no load: inside a loop jagcc writes a longword as two of them. Jerry is not allowed to
 read the cartridge; the simulator aborts in that case. This is a precaution, not a rule of the console: in one port, on a
 Skunkboard and with the blitter texturing from the same cartridge, such reads gave wrong data and crashes. A `test` must finish 256 iterations before half-line
 520, otherwise jagcc reports the error with the cycle count.
@@ -702,7 +703,7 @@ of their numbers): 76480 of 76480 pixels equal for both.
 ## 3D camera: `camera`
 
 ```
-camera cam: focal 160 [near 16] [faces 512] [vertices 1024] [objects 64] [textures W];
+camera cam: focal 160 [near 16] [faces 512] [vertices 1024] [objects 64] [textures W] [ahead];
 ```
 
 One camera per program, after the screen. `focal` is the distance of the screen in pixels (160 at 320 pixels wide
@@ -742,21 +743,36 @@ more corners and non-flat quads into triangles and scales (`--scale S`, `--fit N
 Cost (jagrun, `examples/village.jc`: field, 4 houses, 6 trees, about 140 faces of which about 45 visible): 20
 pictures per second (a new picture every 3 fields). Per picture Jerry computes for about 13.5 ms, Tom draws for
 about 23.5 ms and the blitter fills for 12.3 ms; Jerry and Tom overlap only when the program gives Tom other work
-while Jerry computes. RAM: Jerry 3.0 of 8 KB, Tom 3.9 of 4 KB with the polygon
+while Jerry computes. RAM: Jerry 3.3 of 8 KB, Tom 3.9 of 4 KB with the polygon
 engine and the example's own code; `cam_draw` itself is 154 bytes.
+
+### `ahead`: geometry and drawing at the same time
+
+Without `ahead` Tom waits in `cam_draw` until Jerry has the sorted list, then draws it. With `ahead` there are two
+lists: `cam_draw(image)` starts Jerry on the scene given since `cam_look` and draws the scene of the `cam_draw` before
+in the meantime; it returns when both are done. So the scene may be changed freely between two calls, as without it.
+
+- Every picture of the camera appears one `cam_draw` later than without `ahead`; the first call draws nothing. What the program
+  draws itself (sky, text, sprites) is not delayed. To show the last scene of a still camera, call `cam_look`, the models and
+  `cam_draw` once more.
+- `cam_look` hands the finished list to Tom: call it before every `cam_draw` (as always).
+- Memory: the list and its keys twice, 100 (with `textures` 164) bytes per face more.
+- Speed (jagrun, `examples/street.jc`, 256 pictures of the flight): 1078 instead of 1545 fields with music, 14.2
+  instead of 9.9 pictures per second; without sound 1069 instead of 1303. On the console 13.9 instead of 9.7 with music. It gains most when Jerry and Tom
+  need about the same time.
 
 ### Camera and sound
 
 The five steps of the geometry (objects, corners, faces, clipping, sorting) are overlays and share one place in
-Jerry's RAM, so there is room for the mixer, the music player or your own jobs: `examples/village.jc` uses 3064 of 8128
-bytes, `examples/street.jc` with textures, 6 voices and music 6808. With a `sound` every step works in small portions
+Jerry's RAM, so there is room for the mixer, the music player or your own jobs: `examples/village.jc` uses 3304 of 8128
+bytes, `examples/street.jc` with textures, 6 voices, music and `ahead` 7232. With a `sound` every step works in small portions
 (one object, 16 corners, 8 faces, one polygon to clip, 256 sort keys) and Jerry calls `mix()` after each.
 
 A sound block must last longer than the mixer plus the longest portion with its overlay load. The build warns when a
 block leaves less than 35000 cycles besides the mixer. Tried in jagrun: 35800 cycles (22050 Hz, 6 voices, music,
 block 64) without a wrong sample, 22000 cycles with drop-outs. Then take a lower rate, fewer voices or a longer block.
 Jerry mixes during the geometry and reads the samples from DRAM while Tom draws, so sound costs pictures:
-`examples/street.jc` draws 9.2 pictures per second over its flight, 11.3 without sound; on the console 9.0 with sound.
+`examples/street.jc` draws 9.9 pictures per second over its flight without `ahead`, 11.8 without sound; on the console 9.7 with sound.
 
 ### Textured models
 
@@ -783,7 +799,7 @@ of one level (0 = face without texture), `[12..15]` u << 16 | v per corner (8.8 
 width, `[2..3]` 0, then the pictures, each from dark to full brightness.
 
 Cost (jagrun, the scene of `examples/street.jc` without its music: three cottages, four crates, two trees, ground):
-over the whole flight 11.3 pictures per second, close walls
+over the whole flight (without `ahead`) 11.8 pictures per second, close walls
 cost the most. Before the overlays the same scene took 890 000 to 980 000 cycles in plain colours against
 1 520 000 to 1 620 000 with textures. Prediction of jagcc 13 % above jagrun; with music 7 to 12 % below, because Jerry's
 mixing is not in it.

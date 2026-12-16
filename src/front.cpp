@@ -728,7 +728,7 @@ private:
 
     // `layer NAME: W x H [depth D] [trans];` and `tilemap NAME: tiles TW x TH [depth D] [trans];` after the screen.
     // Every layer takes four slots in NAME_spr before the sprites (pieces when it wraps in x and y).
-    // `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W];` after the screen (16 bits per pixel)
+    // `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W] [ahead];` after the screen (16 bits per pixel)
     void camera(Unit& u) {
         Camera c;
         c.line = peek().line;
@@ -750,6 +750,7 @@ private:
             else if (accept("vertices")) c.verts = num("vertices");
             else if (accept("objects")) c.objects = num("objects");
             else if (accept("textures")) c.tex = num("textures");
+            else if (accept("ahead")) c.ahead = true;
             else break;
         }
         expect(";");
@@ -2411,7 +2412,7 @@ const char* camera_lib() {
         ;
 }
 
-// find `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W];` and `screen NAME: W x H` in the
+// find `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W] [ahead];` and `screen NAME: W x H` in the
 // token stream and return lib/jc/camera.jc with the values as tokens (empty without a camera or on nonsense: the parser
 // reports it)
 std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
@@ -2419,6 +2420,7 @@ std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
     auto num = [&](size_t i) { return i < ts.size() && ts[i].k == Tok::Num; };
     int sw = 0, sh = 0, focal = 0, near = 16, faces = 512, verts = 1024, objects = 64, tex = 0, line = 0;
     std::string name;
+    bool ahead = false; // two lists, Jerry computes while Tom draws
     bool snd = false;   // with `sound` Jerry works in portions and mixes in between
     for (size_t i = 0; i + 6 < ts.size(); ++i) {
         snd |= id(i, "sound") && ts[i + 1].k == Tok::Id && ts[i + 2].s == ":" && num(i + 3);
@@ -2430,7 +2432,13 @@ std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
             name = ts[i + 1].s;
             line = ts[i].line;
             focal = int(ts[i + 4].v);
-            for (size_t j = i + 5; j + 1 < ts.size() && ts[j].k == Tok::Id && num(j + 1); j += 2) {
+            for (size_t j = i + 5; j + 1 < ts.size() && ts[j].k == Tok::Id; j += 2) {
+                if (ts[j].s == "ahead") {
+                    ahead = true;
+                    --j;   // no number
+                    continue;
+                }
+                if (!num(j + 1)) break;
                 const int v = int(ts[j + 1].v);
                 if (ts[j].s == "near") near = v;
                 else if (ts[j].s == "faces") faces = v;
@@ -2446,15 +2454,17 @@ std::vector<Tok> camera_tokens(const std::vector<Tok>& ts) {
         (tex != 0 && tex != 32 && tex != 64 && tex != 128 && tex != 256))
         return {};
     std::string s = camera_lib();
-    s = lib_cut(s.substr(0, s.find("//@@lib")), {tex ? "tex" : "plain", snd ? "snd" : "quiet"});
+    s = lib_cut(s.substr(0, s.find("//@@lib")), {tex ? "tex" : "plain", snd ? "snd" : "quiet", ahead ? "ahead" : "now"});
     std::string sn;
     for (int k = 0; k < 256; ++k) {
         if (k) sn += k % 16 ? ", " : ",\n    ";
         sn += std::to_string(int(std::lround(16384.0 * std::sin(6.283185307179586 * k / 256.0))));
     }
     const int64_t gx = (int64_t(sw) << 16) / focal, gy = (int64_t(sh) << 16) / focal;
+    const int fl = (tex ? 40 : 24) * faces;
     const std::vector<std::pair<std::string, std::string>> sub = {
-        {"@N@", name}, {"@SIN@", sn}, {"@VC@", std::to_string(8 * verts)}, {"@FL@", std::to_string((tex ? 40 : 24) * faces)},
+        {"@N@", name}, {"@SIN@", sn}, {"@VC@", std::to_string(8 * verts)}, {"@FL@", std::to_string(fl)},
+        {"@LISTS@", std::to_string(2 * (fl + faces))}, {"@LISTB@", std::to_string(4 * (fl + faces))}, {"@FLB@", std::to_string(4 * fl)},
         {"@FACES@", std::to_string(faces)}, {"@VERTS@", std::to_string(verts)}, {"@OB@", std::to_string(24 * objects)},
         {"@OBJECTS@", std::to_string(objects)}, {"@REC@", tex ? "160" : "96"}, {"@NEAR12@", std::to_string(int64_t(near) << 12)},
         {"@GX@", std::to_string(gx)}, {"@GY@", std::to_string(gy)}, {"@RZ@", std::to_string(int64_t(focal) << 16)},
@@ -3157,7 +3167,12 @@ Unit parse(const std::string& file, const std::string& text, const HotMap& hot) 
             // look, model, floor, light: embedded, only where called (the part after //@@lib with the same placeholders)
             std::string s = camera_lib();
             s = s.substr(s.find("//@@lib"));
-            s = lib_cut(s.substr(s.find('\n') + 1), {u.cameras[0].tex ? "tex" : "plain"});
+            s = lib_cut(s.substr(s.find('\n') + 1), {u.cameras[0].tex ? "tex" : "plain", u.cameras[0].ahead ? "ahead" : "now"});
+            {
+                const int fl = (u.cameras[0].tex ? 40 : 24) * u.cameras[0].faces;
+                const std::string lb = std::to_string(4 * (fl + u.cameras[0].faces));
+                for (size_t i = s.find("@LISTB@"); i != std::string::npos; i = s.find("@LISTB@", i)) s.replace(i, 7, lb);
+            }
             for (size_t i = s.find("@N@"); i != std::string::npos; i = s.find("@N@", i)) s.replace(i, 3, u.cameras[0].name);
             for (size_t i = s.find("@OBJECTS@"); i != std::string::npos; i = s.find("@OBJECTS@", i))
                 s.replace(i, 9, std::to_string(u.cameras[0].objects));

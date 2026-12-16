@@ -3,7 +3,8 @@
 // quad. Jerry computes the geometry as a job (start/finish), Tom draws. jagcc adds this file when the program
 // declares `camera NAME: focal F [near N] [faces M] [vertices V] [objects K] [textures W];` after its screen and
 // replaces @N@ by the name and the @...@ numbers by the values of the declaration and the screen. Sections from
-// `//@tex` (`//@plain`) to `//@end` are there only with (without) `textures`.
+// `//@tex` (`//@plain`) to `//@end` are there only with (without) `textures`, from `//@ahead` (`//@now`) with (without)
+// `ahead`: then there are two lists, Jerry fills one for this picture while Tom draws the other, the one before.
 //
 // The five steps of the geometry are overlays and share one place in Jerry's RAM. With a `sound` Jerry also has
 // to mix: the steps then work in portions (`//@snd`: one object, @CV@ corners, @CF@ faces, one polygon to clip, @CS@ sort
@@ -31,8 +32,9 @@
 data @N@_sin: dram i32[256] = { @SIN@ };
 // state: [0..2] camera position, [3] yaw, [4] pitch, [14..16] light direction (2.14, toward the light, length
 // 16384), [17] ambient light 0..256, [18] polygons in the list, [19] objects in the list; while drawing: [10] corners
-// in the corner list, [11] 1 = a polygon needs clipping, [12] texture table (0 = none)
-data @N@_st: dram i32[20] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11585, -11585, 64, 0, 0 };
+// in the corner list, [11] 1 = a polygon needs clipping, [12] texture table (0 = none); with `ahead`: [20] place of Jerry's
+// list in @N@_fl (bytes), [21] address of Tom's list, [22] 1 = Jerry's list is complete, [23] polygons in Tom's list
+data @N@_st: dram i32[24] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11585, -11585, 64, 0, 0, 0, 0, 0, 0 };
 // objects of this picture, 24 longs each: [0] model, [1..3] position, [4] yaw (+ 256: floor), [5] 1 = drawn, [6..8] offset in camera
 // space (20.12), [9..16] matrix M without its 0 (2.14), [17..19] the camera and [20..22] the light seen from the
 // model, [23] first corner in the corner list
@@ -42,17 +44,26 @@ data @N@_vc: dram i32[@VC@];
 // polygon list: @REC@ bytes per polygon: [0] corners (bits 8..12: outside code, to be clipped), [1] colour, or the
 // address of its texture (above $FFFF), then x, y (16.16) of up to 9 corners, with `textures` x, y, u, v (16.16); a
 // polygon to be clipped has its corners in camera space (X, Y, Z, with `textures` also u, v) behind the first four
+//@now
 data @N@_fl: dram i32[@FL@];
-// sort keys ((32767 - depth) << 16 | polygon number) and their copy for the radix sort, the counters
+//@end
+//@ahead
+// two lists, each followed by its sorted keys (@FLB@ bytes behind its start)
+data @N@_fl: dram i32[@LISTS@];
+//@end
+// sort keys ((32767 - depth) << 16 | polygon number) and their copy for the radix sort
 data @N@_k: dram u32[@FACES@];
+//@now
 data @N@_k2: dram u32[@FACES@];
-data @N@_cnt: dram u32[32];
+//@end
 // polygon being clipped: up to 9 corners X, Y, Z (20.12), with `textures` u, v (16.16), two buffers
 data @N@_pa: dram i32[@PL@];
 data @N@_pb: dram i32[@PL@];
 // work of the current step (Jerry's RAM): [0] entries left, [1] where the next portion starts, [2] its place in the
 // corner list, [3] objects (sort: rounds) left, [4] next object, [5] current object
 data @N@_at: local u32[6];
+// counters of the sort (Jerry's RAM)
+data @N@_cnt: local u32[32];
 // corners for quad (x, y, a, b)
 data @N@_q: local i32[16];
 
@@ -218,6 +229,9 @@ dsp overlay fn @N@_face() -> u32 {
         if @N@_at[3] == 0 {
             @N@_at[0] = @N@_st[18];
             @N@_at[1] = @N@_fl;
+            //@ahead
+            @N@_at[1] = @N@_fl + @N@_st[20];
+            //@end
             return 0;
         }
         let nx: *dram i32 = @N@_at[4];
@@ -264,11 +278,12 @@ dsp overlay fn @N@_face() -> u32 {
             var zmin: i32 = $7FFFFFFF;
             var zmax: i32 = 0 - $7FFFFFFF;
             var o: *dram i32 = @N@_fl;
+            //@ahead
+            o += st[20];
+            //@end
             o += mul16(cnt, @REC@);
             var w: *dram i32 = o;
             w += 8;
-            var u: *dram i32 = o;
-            u += @UO@;
             for j in 0..n {
                 var q: *dram i32 = vc;
                 q += f[2 + j] << 5;
@@ -282,27 +297,40 @@ dsp overlay fn @N@_face() -> u32 {
                 if qz > zmax {
                     zmax = qz;
                 }
-                // screen position (when no corner is outside); camera space behind it (for clipping)
+                // screen position (when no corner is outside)
                 w[0] = q[3];
                 w[1] = q[4];
-                u[0] = q[0];
-                u[1] = q[1];
-                u[2] = qz;
                 //@tex
                 if levels != 0 {
                     let uv = f[12 + j];
-                    let tu = (uv >> 8) & $FFFF00;
-                    let tv = (uv & $FFFF) << 8;
-                    w[2] = tu;
-                    w[3] = tv;
-                    u[3] = tu;
-                    u[4] = tv;
+                    w[2] = (uv >> 8) & $FFFF00;
+                    w[3] = (uv & $FFFF) << 8;
                 }
                 //@end
                 w += @WB@;
-                u += @CB@;
             }
             if cand == 0 {
+                // to be clipped: the corners in camera space behind the first four
+                if cor != 0 {
+                    st[11] = 1;
+                    var u: *dram i32 = o;
+                    u += @UO@;
+                    for j in 0..n {
+                        var q: *dram i32 = vc;
+                        q += f[2 + j] << 5;
+                        u[0] = q[0];
+                        u[1] = q[1];
+                        u[2] = q[2];
+                        //@tex
+                        if levels != 0 {
+                            let uv = f[12 + j];
+                            u[3] = (uv >> 8) & $FFFF00;
+                            u[4] = (uv & $FFFF) << 8;
+                        }
+                        //@end
+                        u += @CB@;
+                    }
+                }
                 // flat shading: ambient + diffuse (normal . light, 2.14 x 2.14 >> 20 = 0..256)
                 var dif: i32 = mac(f[6], ob[20], f[7], ob[21], f[8], ob[22]) >> 20;
                 if dif < 0 {
@@ -339,9 +367,6 @@ dsp overlay fn @N@_face() -> u32 {
                 }
                 @N@_k[cnt] = ((32767 - key) << 16) | cnt;
                 st[18] = cnt + 1;
-                if cor != 0 {
-                    st[11] = 1;
-                }
             }
         }
         f += 40 + (m[3] << 2);   // a model with textures: six more longs per face
@@ -484,9 +509,15 @@ dsp overlay fn @N@_sort() -> u32 {
     let to = from + cnt;
     @N@_at[1] = to;
     var src: *dram u32 = @N@_k;
-    var dst: *dram u32 = @N@_k2;
+    //@now
+    let k2: *dram u32 = @N@_k2;
+    //@end
+    //@ahead
+    let k2: *dram u32 = @N@_fl + @N@_st[20] + @FLB@;
+    //@end
+    var dst: *dram u32 = k2;
     if sh == 21 {
-        src = @N@_k2;
+        src = k2;
         dst = @N@_k;
     }
     if (step & 1) == 0 {
@@ -523,10 +554,23 @@ dsp overlay fn @N@_sort() -> u32 {
 // last step on Tom: draw the sorted list into image, a polygon as a fan of quads (a triangle as a quad with its last
 // corner twice)
 gpu call fn @N@_paint(image: *dram u32) {
+    //@now
     let n = @N@_st[18];
     let src: *dram u32 = @N@_k2;
+    //@end
+    //@ahead
+    let st: *dram u32 = @N@_st;
+    let n = st[23];
+    let list = st[21];
+    let src: *dram u32 = list + @FLB@;
+    //@end
     for i in 0..n {
+        //@now
         var o: *dram i32 = @N@_fl;
+        //@end
+        //@ahead
+        var o: *dram i32 = list;
+        //@end
         o += mul16(src[i] & $FFFF, @REC@);
         let nn = o[0];
         let col = o[1];
@@ -559,10 +603,23 @@ gpu call fn @N@_paint(image: *dram u32) {
 // corner twice). The loop over the spans is the one of quad and quad_tex (lib/jc/poly.jc) for both kinds at once. An overlay: the
 // space in Tom's RAM also serves the program's own overlay functions (they must not call @N@_draw).
 gpu overlay fn @N@_paint(image: *dram u32) {
+    //@now
     let n = @N@_st[18];
     let src: *dram u32 = @N@_k2;
+    //@end
+    //@ahead
+    let st: *dram u32 = @N@_st;
+    let n = st[23];
+    let list = st[21];
+    let src: *dram u32 = list + @FLB@;
+    //@end
     for i in 0..n {
+        //@now
         var o: *dram i32 = @N@_fl;
+        //@end
+        //@ahead
+        var o: *dram i32 = list;
+        //@end
         o += mul16(src[i] & $FFFF, @REC@);
         let nn = o[0];
         let col = o[1];
@@ -651,6 +708,9 @@ dsp call fn @N@_run() {
         more = @N@_sort();
         @MIX@
     }
+    //@ahead
+    @N@_st[22] = 1;
+    //@end
 }
 
 // the job for start and finish
@@ -658,11 +718,18 @@ dsp fn @N@_geo() {
     @N@_run();
 }
 
-// the picture: Jerry computes the geometry (Tom waits; the blitter is free), Tom draws the sorted polygons into image
+// the picture: Jerry computes the geometry (Tom waits; the blitter is free), Tom draws the sorted polygons into image.
+// With `ahead` Tom draws the list of the picture before in the meantime and waits at the end
 gpu call fn @N@_draw(image: *dram u32) {
     start @N@_geo();
+    //@now
     finish @N@_geo();
     @N@_paint(image);
+    //@end
+    //@ahead
+    @N@_paint(image);
+    finish @N@_geo();
+    //@end
 }
 
 //@@lib: embedded where called (not part of the program text)
@@ -689,6 +756,15 @@ gpu fn @N@_look(x: i32, y: i32, z: i32, yaw: u32, pitch: u32) {
     st[2] = z;
     st[3] = yaw & 255;
     st[4] = pitch & 255;
+    //@ahead
+    // the list Jerry has just filled goes to Tom, Jerry gets the other one (not if nothing was drawn since)
+    if st[22] != 0 {
+        st[22] = 0;
+        st[23] = st[18];
+        st[21] = @N@_fl + st[20];
+        st[20] = @LISTB@ - st[20];
+    }
+    //@end
     st[18] = 0;
     st[19] = 0;
 }

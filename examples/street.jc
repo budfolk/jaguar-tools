@@ -3,6 +3,8 @@
 // (map_Kd front.png ...), converted in one call so that all models share one texture table:
 //   python tools/jagobj.py examples/field.obj examples/cottage.obj examples/crate.obj examples/tree.obj
 //          --textures street_tex -o examples/street_data.jc
+// `ahead`: Jerry computes the next picture while Tom draws, every picture appears one pass later (14 instead of 10 pictures
+// per second).
 // The camera flies once around the houses and ends close to a wall; then the joypad steers: left/right turn, up/down
 // walk, A/B up and down.
 // With `textures` cam_draw loads its painter as an overlay: call it from main or a call fn, not from an overlay. The
@@ -13,7 +15,7 @@
 
 screen scr: 320 x 240 rgb16 double;
 sound snd: 22050 voices 6 music 4;      // music on voices 0 to 3; Jerry mixes between the portions of the geometry
-camera cam: focal 160 faces 160 vertices 320 objects 16 textures 64;
+camera cam: focal 160 faces 160 vertices 320 objects 16 textures 64 ahead;
 import "street_data.jc";
 import "music_data.jc";      // the song of examples/music.jc
 

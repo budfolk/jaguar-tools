@@ -1091,6 +1091,28 @@ private:
         i.space = uint8_t(p.ty.space);
         i.width = uint8_t(width);
         if (p.idx > 0) i.idx = int8_t(p.idx);
+        // storew to DRAM is always right (measured on the console) and needs no load behind it
+        if (f_.cpu == Cpu::Dsp && p.ty.space == Space::Dram && width == 2) {
+            emit(i);
+            return;
+        }
+        // In loops a long word therefore becomes two storew: no read back (28 cycles and more), and the scheduler may
+        // move calculations in between
+        if (f_.cpu == Cpu::Dsp && p.ty.space == Space::Dram && width == 4 && p.idx <= 0 && depth_ > 0) {
+            const int va = reg(v), h = newv(), lo = newv();
+            emit(mk(Op::MOVE, va, h));
+            emit(mk(Op::SHRQ, -1, h, 16));
+            emit(mk(Op::MOVE, i.rs, lo));
+            emit(mk(Op::ADDQ, -1, lo, 2));
+            Ins a = i, b = i;
+            a.width = b.width = 2;
+            a.rd = h;
+            b.rs = lo;
+            a.note = "DRAM long from Jerry as two words";
+            emit(a);
+            emit(b);
+            return;
+        }
         if (f_.cpu == Cpu::Dsp && p.ty.space != Space::Local) {
             // Jerry's long word STORE to the outside: without a following load the low word gets the value of the high one
             // (93 % wrong with 6 nops after it, 0.1 % with 4 instructions). To DRAM: read the same address back (measured

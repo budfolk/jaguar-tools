@@ -1241,18 +1241,30 @@ void overlay_values() {
     // Jerry's STORE to DRAM reads the same address back, through *io a long word from DRAM
     {
         Unit u = parse("rb.jc", "struct S { a: u16, b: u16 }\ndata w: dram u32[8];\ndata r: dram S[4];\n"
-                                "dsp fn f(v: u32, p: *io u32) { w[1] = v; w[2] = v + 1; r[1].b = v; p[0] = v; }\n");
+                                "dsp fn f(v: u32, p: *io u32) { w[1] = v; w[2] = v + 1; r[1].b = v; p[0] = v; }\n"
+                                "dsp fn g(v: u32) { for i in 0..8 { w[i] = v; } }\n");
         const Compiled c = compile_func(u, u.funcs[0], {});
-        int back = 0, io = 0, bad = 0;
+        int back = 0, io = 0, bad = 0, word = 0;
         for (size_t k = 0; k < c.lines.size(); ++k) {
             if (c.lines[k].k != Line::K::Ins || c.lines[k].ins.op != Op::STORE) continue;
             const Ins& st = c.lines[k].ins;
+            if (st.width == 2 && st.space == uint8_t(Space::Dram)) {   // storew needs no protection
+                ++word;
+                continue;
+            }
             const Ins* ld = k + 1 < c.lines.size() && c.lines[k + 1].k == Line::K::Ins ? &c.lines[k + 1].ins : nullptr;
             if (!ld || ld->op != Op::LOAD || ld->space != uint8_t(Space::Dram)) ++bad;
             else if (st.space == uint8_t(Space::Dram)) (ld->rs == st.rs && ld->idx == st.idx && ld->width == st.width ? back : bad)++;
             else ++io;
         }
-        CHECK(back == 3 && io == 1 && bad == 0, "Jerry's STORE: %d read back, %d io, %d open", back, io, bad);
+        CHECK(back == 2 && io == 1 && word == 1 && bad == 0, "Jerry's STORE: %d read back, %d io, %d words, %d open", back, io,
+              word, bad);
+        // in a loop two storew without a read back
+        const Compiled d = compile_func(u, u.funcs[1], {});
+        int pair = 0, other = 0;
+        for (const Line& l : d.lines)
+            if (l.k == Line::K::Ins && l.ins.op == Op::STORE) ++(l.ins.width == 2 ? pair : other);
+        CHECK(pair == 2 && other == 0, "Jerry's STORE in a loop: %d words, %d longs", pair, other);
     }
     // Jerry loads his overlays himself (without the blitter), per run twice a and twice b
     for (bool autov : {false, true}) {
@@ -1826,10 +1838,10 @@ data dg: dram u32[4] = { 0, 0, 1000, 0 };
         un.unroll = true;
         s9("gpu fn g(p: *dram u32, n: u32) -> u32 { return p[n - 1]; }", "g", {}, "late load",
            "DRAM load before the return (abnahme_s2 Tom hung)");
-        s9("dsp fn j(p: *dram u32, n: u32, v: u32) -> u32 { var q = p; for i in 0..n { *q = v + i; q += 4; } return n; }",
+        s9("dsp fn j(p: *io u32, n: u32, v: u32) -> u32 { var q = p; for i in 0..n { *q = v + i; q += 4; } return n; }",
            "j", {}, "late load", "Jerry's guard load (dfuellen_j)");
         // Jerry's protective load writes an otherwise unused register
-        Unit u = parse("t.jc", "dsp fn j(p: *dram u32, n: u32, v: u32) -> u32 { var q = p; for i in 0..n { *q = v + i; q += 4; } return n; }");
+        Unit u = parse("t.jc", "dsp fn j(p: *io u32, n: u32, v: u32) -> u32 { var q = p; for i in 0..n { *q = v + i; q += 4; } return n; }");
         const Compiled c = compile_func(u, u.funcs[0], {});
         int guard_rd = -1, other = 0;
         for (const Line& l : c.lines) {
@@ -2109,6 +2121,23 @@ void text_values() {
         CHECK(b.asm_text.find("jc_oimg_cam_paint") != std::string::npos, "camera with textures: overlay image");
     } catch (const CompileError& e) {
         CHECK(false, "camera with textures: %s", e.what());
+    }
+    // with `ahead`: two lists with their sorted keys (allowed anywhere in the declaration), no single cam_k2
+    for (const char* decl : {"focal 160 faces 100 ahead", "focal 160 ahead faces 100 textures 64"}) {
+        try {
+            Unit u = parse("ca.jc", std::string("screen s: 320 x 240 rgb16;\ncamera cam: ") + decl + ";\n"
+                                    "data m: dram i32[4] = { 0, 0, 0, 0 };\n"
+                                    "gpu overlay fn world() {\n    cam_look(0, 100, 0 - 500, 3, 250);\n    cam_model(m, 0, 0, 0, 7);\n}\n"
+                                    "gpu fn main() -> u32 {\n    world();\n    cam_draw(s);\n    return 0;\n}\n");
+            const int per = u.cameras[0].tex ? 40 : 24;
+            bool fl = false, k2 = false;
+            for (const Data& d : u.data) fl |= d.name == "cam_fl" && d.count == 2 * (per * 100 + 100), k2 |= d.name == "cam_k2";
+            CHECK(u.cameras[0].ahead && u.cameras[0].faces == 100 && fl && !k2, "camera ahead: two lists (%s)", decl);
+            std::vector<Compiled> fs = compile_auto(u, {});
+            make_build(u, fs, {}, "ca.jc");
+        } catch (const CompileError& e) {
+            CHECK(false, "camera ahead (%s): %s", decl, e.what());
+        }
     }
     // plain and shaded in the same program: the step across the line only for the shaded ones
     for (const char* kind : {"tri_gouraud(s, 320, 240, v, $100);", "tri_tex(s, 320, 240, 16, v, t, 64);"}) {

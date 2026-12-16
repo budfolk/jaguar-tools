@@ -8,6 +8,8 @@ across the near plane, cut faces (--split), and textured models without `texture
 With a `sound` the geometry works in portions with the mixer in between: the village near the house and the
 textured street again with music playing, and the music of examples/street.jc sample by sample against the same program
 without cam_draw.
+With `ahead` (two lists, Jerry works on the next picture while Tom draws): the camera moves in every pass, and the
+third pass must show exactly the picture of the second one.
 Also checks that jagobj.py makes examples/village_data.jc and street_data.jc again from the OBJ files.
 
 Usage: python tools/cam3dcheck.py [--work DIR] [--keep]      jagrun from $JAGRUN, bin/ beside tools/ or build/release
@@ -69,6 +71,7 @@ TEXTURED = {
 }
 
 SOUND = ("near", "tstreet", "tnear")   # these again with a sound playing
+AHEAD = ("near", "tstreet", "tnear", "tnear_music")   # and these with `ahead`
 
 
 def samples(path):
@@ -95,23 +98,26 @@ def flat(pts, out, r):
     return [w for row in jagobj.model_rows(pts, out, r) for w in row]
 
 
-def program(cam, objs, tex=0, models="models.jc", sound=False):
+def program(cam, objs, tex=0, models="models.jc", sound=False, ahead=False):
     cx, cy, cz, yaw, pitch = cam
     lines = ["screen scr: 320 x 240 rgb16;", *(["sound snd: 22050 voices 6 music 4;", 'import "music_data.jc";'] if sound else []),
-             f"camera cam: focal {FOCAL}{f' textures {tex}' if tex else ''};",
+             f"camera cam: focal {FOCAL}{f' textures {tex}' if tex else ''}{' ahead' if ahead else ''};",
              f'import "{models}";', "",
              # with textures the list of objects goes into an overlay (Tom's RAM), cam_draw stays in main
-             "gpu overlay fn world() {" if tex or sound else "gpu call fn world() {",
+             # with ahead the camera stands at the scene's place only in the second pass (d = 0)
+             f"gpu {'overlay' if tex or sound else 'call'} fn world({'d: i32' if ahead else ''}) {{",
              f"    blit_fill(scr, 38400, ${SKY:04X}{SKY:04X});", *(["    music_play(tune);"] if sound else []),
-             f"    cam_look({cx}, {cy}, {cz}, {yaw}, {pitch});"]
+             f"    cam_look({cx}{' + d' if ahead else ''}, {cy}, {cz}, {yaw}, {pitch});"]
     for m, x, y, z, w in objs:
         if m == "field":
             lines.append(f"    cam_floor({m}, {x}, {y}, {z});")
         else:
             lines.append(f"    cam_model({m}, {x}, {y}, {z}, {w});")
     lines += ["}", "", "gpu fn main() -> u32 {", *(["    cam_textures(tex);"] if tex else []), "    var done: u32 = 0;",
-              "    frame {", "        if done == 0 {", "            world();", "            cam_draw(scr);",
-              "            done = 1;", "        }", "    }", "    return 0;", "}"]
+              "    frame {", f"        if done < {3 if ahead else 1} {{"]
+    lines += (["            var d: i32 = 70;", "            if done == 1 {", "                d = 0;", "            }",
+               "            world(d);"] if ahead else ["            world();"])
+    lines += ["            cam_draw(scr);", "            done += 1;", "        }", "    }", "    return 0;", "}"]
     return "\n".join(lines) + "\n"
 
 
@@ -174,18 +180,20 @@ def main():
     jr = find_jagrun()
     total = 0
     (work / "music_data.jc").write_text((EX / "music_data.jc").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
-    for run in list(SCENES) + list(TEXTURED) + [f"{s}_music" for s in SOUND]:
-        scene = run.removesuffix("_music")
+    for run in list(SCENES) + list(TEXTURED) + [f"{s}_music" for s in SOUND] + [f"{s}_ahead" for s in AHEAD]:
+        ahead = run.endswith("_ahead")
+        sound = "_music" in run
+        scene = run.removesuffix("_ahead").removesuffix("_music")
         tex, cam, objs = TEXTURED[scene] if scene in TEXTURED else (0,) + SCENES[scene]
         src = work / f"{run}.jc"
         src.write_text(program(cam, objs, tex, "tmodels.jc" if scene in TEXTURED else "models.jc",
-                               run != scene), encoding="utf-8",
+                               sound, ahead), encoding="utf-8",
                        newline="\n")
         r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(src)], capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"cam3dcheck: {scene}: build failed\n" + r.stdout + r.stderr)
         shot = work / f"{run}.png"
-        r = subprocess.run([str(jr), str(work / "build" / f"{run}.cof"), "--frames", "30", "--shot", str(shot)],
+        r = subprocess.run([str(jr), str(work / "build" / f"{run}.cof"), "--frames", "80" if ahead else "30", "--shot", str(shot)],
                            capture_output=True, text=True)
         if r.returncode or not shot.exists():
             sys.exit(f"cam3dcheck: {scene}: jagrun failed\n{r.stdout}{r.stderr}")
@@ -235,7 +243,7 @@ def main():
         n = sum(a[i:i + 4] != b[i:i + 4] for i in range(0, min(len(a), len(b)), 4))
         sys.exit(f"cam3dcheck: street.jc: {n} of {len(a) // 4} sound samples differ with the camera")
     print(f"street.jc: {n // 4} sound samples equal with and without the camera")
-    print(f"cam3dcheck: {len(SCENES) + len(TEXTURED) + len(SOUND) + 1} pictures, {total} pixels equal")
+    print(f"cam3dcheck: {len(SCENES) + len(TEXTURED) + len(SOUND) + len(AHEAD) + 1} pictures, {total} pixels equal")
 
 
 def village_camera(n):

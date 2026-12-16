@@ -2,6 +2,14 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261216-0006
+
+- Emulator: games that test the cartridge speed at start now get 5 cycle ROM access with the default cartridge setting, like on the MiSTer core. `--cart gd` keeps the strict 10 cycles of a GameDrive or retail cartridge.
+- `jagrun --dev` reports ROM reads faster than the cartridge header asks for, because they return wrong data on a GameDrive or retail cartridge.
+- Fixed: the agent command `hw video` always showed MEMCON1 and MEMCON2 as 0.
+- 3D camera: new option `ahead`. Jerry computes the next picture while Tom draws the current one. The `street.jc` example runs at about 14 instead of 10 pictures per second with music on the console. Every picture appears one step later, and the polygon list takes twice the memory.
+- Longs that Jerry writes to main memory inside loops are faster again and stay safe: jagcc writes them as two words, which needs no read back.
+
 ## 20261215-2043
 
 - Fixed: longs that Jerry writes to main memory or to Tom's RAM could arrive damaged on a real console, with the upper half in both halves, depending on the code around the write. In 3D scenes models jumped. Emulators do not show it. **Please rebuild programs that use Jerry.** Older packages are affected too.
