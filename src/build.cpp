@@ -948,6 +948,20 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
                 }
                 bm.frames.push_back(fs);
             }
+            // the addresses are valid without a predicted pass too (camera, overlays); jagrun counts the pictures with them
+            if (cpu == Cpu::Gpu && u.frame_begin_line)
+                for (const Line& l : p.lines) {
+                    if (l.k != Line::K::Ins) continue;
+                    if (!bm.frame_begin && l.ins.line == u.frame_begin_line) bm.frame_begin = l.addr;
+                    if (!bm.frame_wait && l.ins.line == u.frame_wait_line) bm.frame_wait = l.addr;
+                }
+            if (bm.frames.empty() && bm.frame_begin) {
+                char t[256];
+                std::snprintf(t, sizeof t, "\nFrame loop: no cycle prediction for its passes, measure them in jagrun (--advise).\n"
+                              "Check in jagrun: pass starts at $%X, waiting starts at $%X (symbols jc_frame_begin, jc_frame_wait).\n",
+                              bm.frame_begin, bm.frame_wait);
+                b.frame_report = t;
+            }
             if (!bm.frames.empty()) {
                 bm.frame_fields = u.frame_fields;
                 // Share of the OP on the bus over a field: cycles per display line (frame buffer, sprites only run over) of
@@ -959,11 +973,6 @@ Build make_build(const Unit& u, const std::vector<Compiled>& fs, const BuildOpts
                 bm.disp_from = vbl_to_display(*scr);  // from the lower VI to VDB (NTSC 320 x 240: 43 half lines)
                 bm.disp_len = scr->h * 1690.0;
                 bm.vbl68 = vbl68_cycles(u, *scr, u.uses_pad || !o.start);
-                for (const Line& l : p.lines) {
-                    if (l.k != Line::K::Ins) continue;
-                    if (!bm.frame_begin && l.ins.line == u.frame_begin_line) bm.frame_begin = l.addr;
-                    if (!bm.frame_wait && l.ins.line == u.frame_wait_line) bm.frame_wait = l.addr;
-                }
                 b.frame_report = frame_report(u, bm);
             }
             bm.ok = r.ok;

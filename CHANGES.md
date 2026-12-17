@@ -2,6 +2,23 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261217-1224
+
+- The emulator and jagrun play Jaguar CD images (`.cue`, `.cdi`), without a CD BIOS. All 22 images tested start. Changing discs while a game runs and the saved games of CD titles do not work yet.
+- New in the emulator window: hold K, or the left shoulder button of a gamepad, to see the Jaguar keypad with the functions the current game uses, and choose a key there.
+- The emulator and jagrun are faster in Super Fast mode: about 20 % on average over 91 programs, up to twice as fast in single CD games.
+- Advisor: it now warns when its count of pictures per second looks wrong, for standing pictures and for games that draw into the picture on screen, and says how to get the exact number with `--frame-counter`.
+- Advisor: when one processor sets the frame rate, its hints come first, and hints for the others no longer promise a gain.
+- Programs with a 3D camera now carry the frame loop marker in their symbol file, so the Advisor counts their pictures per second correctly. Rebuild the program once.
+- jagemu.exe has its own icon.
+
+## 20261216-0938
+
+- Fixed: the emulator ignored SINGLE_STEP and SINGLE_GO in G_CTRL and D_CTRL. Games that pause the GPU this way and let the 68000 resume it hung with a black screen.
+- The emulator and jagrun are faster: 4 to 26 % in Super Fast mode, 28 to 40 % in exact mode (measured on Windows with nine and five games).
+- G_CTRL and D_CTRL: bit 3 now reads whether the processor is stopped, bit 4 always reads 0.
+- The emulator window shows a short start screen; a click or key skips it.
+
 ## 20261216-0006
 
 - Emulator: games that test the cartridge speed at start now get 5 cycle ROM access with the default cartridge setting, like on the MiSTer core. `--cart gd` keeps the strict 10 cycles of a GameDrive or retail cartridge.

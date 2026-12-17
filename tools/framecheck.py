@@ -55,6 +55,8 @@ def main():
         sys.exit(f"{src.name}: no frame budget in the map (no `frame` in main)")
     begin, wait = m.group(1), m.group(2)
     pred = [float(x.split("|")[3]) for x in mp.splitlines() if re.match(r"\| \d+ \|", x)]
+    if not pred:
+        sys.exit(f"{src.name}: jagcc predicts no pass of this frame loop; measure it: jagrun PROGRAM.cof --frames 600 --advise")
     jagrun = a.jagrun or os.environ.get("JAGRUN")
     for c in (REPO / "build" / "release" / "jagrun.exe", REPO / "build" / "release" / "jagrun", HERE.parent / "bin" / "jagrun.exe", HERE.parent / "bin" / "jagrun"):
         if not jagrun and c.exists():

@@ -143,7 +143,10 @@ the end of the pass and draw into the other buffer next. `break` leaves the loop
 `screen`. The build simulates the first 8 passes and prints the frame budget (also in the map file): cycles per pass,
 the same with the Object Processor's share of the bus, percent of the field time, waits for the bus, blitter time,
 the most expensive source line, and a warning when the slowest pass does not fit. `tools/framecheck.py X.jc`
-measures the same passes in jagrun. The Object Processor's share counts only for the part of a pass that lies
+measures the same passes in jagrun. Some programs cannot be simulated up to the end of a pass (with `camera`, for example); the
+map then only names the addresses, and `jagrun PROGRAM.cof --advise` measures the loop. jcbuild.py writes the first
+instruction of a pass and of its wait into the `.sym` as `jc_frame_begin` and `jc_frame_wait`; jagrun and jagemu count
+the pictures per second with them. The Object Processor's share counts only for the part of a pass that lies
 in display lines. A pass starts when the 68000 has written the object list after the last display line of the field
 before (it reports the new frame only then; until then it has the bus before Tom's DRAM accesses): about 1950 cycles
 without sprites, 216 plus 477 per sprite slot (557 sorted, 649 scaled), 2070 more for the joypads. The first display
