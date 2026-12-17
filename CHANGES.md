@@ -11,6 +11,7 @@ What changed in each version of the tools package, newest first. Every program s
 - Advisor: when one processor sets the frame rate, its hints come first, and hints for the others no longer promise a gain.
 - Programs with a 3D camera now carry the frame loop marker in their symbol file, so the Advisor counts their pictures per second correctly. Rebuild the program once.
 - jagemu.exe has its own icon.
+- First preview version of the emulator for Android (20261217-0910), as a download of its own: cartridge games and CD images, touch buttons or a gamepad. This build has not been tried on a phone yet; reports are welcome.
 
 ## 20261216-0938
 
