@@ -100,7 +100,7 @@ def main():
         pl = pal + [0] * (len(pal) & 1)
         lines += table(f"{name}_pal", [(pl[i] << 16) | pl[i + 1] for i in range(0, len(pl), 2)])
     out = Path(a.out) if a.out else Path(a.png).with_suffix(".jc")
-    out.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    out.write_bytes(("\n".join(lines) + "\n").encode())
     print(f"jagmap: {out}: {len(tiles)} tiles of {tw} x {th}, map {mw} x {mh}, {(len(ts) + len(mp)) * 4} bytes")
     if a.model:
         sx, sy = (int(v) for v in a.at.split(","))

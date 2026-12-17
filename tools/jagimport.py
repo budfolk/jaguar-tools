@@ -1977,9 +1977,15 @@ def project_main(root, steps, prog, argv):
     if bad:
         return 1
     print(f"built: {prog}")
+    emu = None
     if cmd == "run":
-        subprocess.run([jag_tool("jagemu"), str(root / prog)])
-    elif cmd == "test":
+        try:
+            emu = jag_tool("jagemu")
+        except ImportError_:            # Linux and macOS packages have no emulator window
+            print("jagemu, the emulator window, is not in this package: running 300 fields without a window in jagrun")
+    if emu:
+        subprocess.run([emu, str(root / prog)])
+    elif cmd in ("run", "test"):
         r2 = subprocess.run([jag_tool("jagrun"), str(root / prog), "--frames", "300", "--shot",
                              str(root / "jagbuild" / "shot.png")], capture_output=True, text=True)
         print((r2.stdout + r2.stderr).strip()[-2000:])
@@ -2075,17 +2081,15 @@ def do_import(folder, a):
         prof = profile(folder, prog, a.frames)
     # write the project files
     tools = str(tools_root())
-    (folder / "jagbuild.py").write_text(GEN_PY.format(src=bfile.name + (f" {goal}" if goal else ""),
+    (folder / "jagbuild.py").write_bytes((GEN_PY.format(src=bfile.name + (f" {goal}" if goal else ""),
                                                       when=__import__("datetime").date.today().isoformat(),
                                                       prog=prog or "", tools=tools,
-                                                      steps=pprint.pformat(steps, width=116, sort_dicts=False)),
-                                        encoding="utf-8", newline="\n")
-    (folder / "jagbuild.bat").write_text("@python \"%~dp0jagbuild.py\" %*\r\n", encoding="utf-8", newline="")
-    (folder / "jagbuild.sh").write_text('#!/bin/sh\nexec python3 "$(dirname "$0")/jagbuild.py" "$@"\n',
-                                        encoding="utf-8", newline="\n")
+                                                      steps=pprint.pformat(steps, width=116, sort_dicts=False))).encode())
+    (folder / "jagbuild.bat").write_bytes("@python \"%~dp0jagbuild.py\" %*\r\n".encode())
+    (folder / "jagbuild.sh").write_bytes('#!/bin/sh\nexec python3 "$(dirname "$0")/jagbuild.py" "$@"\n'.encode())
     rep = report(folder, bfile, goal, kind, steps, guessed, notes, ref_res, jag_res, ref_ok, jag_ok, cmp_ref,
                  cmp_ship, nship, prog, fl, gcc, blocks, b13, warn, prof, c_functions(folder, steps))
-    (folder / "IMPORT.md").write_text(rep, encoding="utf-8", newline="\n")
+    (folder / "IMPORT.md").write_bytes(rep.encode())
     print(summary(folder, steps, ref_ok, jag_ok, cmp_ref, cmp_ship, prog, fl, warn, blocks, prof))
     print(f"report: {folder / 'IMPORT.md'}; build again with: python jagbuild.py [build|run|test|cart|compare]")
     return 0 if jag_ok else 1

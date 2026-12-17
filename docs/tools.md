@@ -112,7 +112,7 @@ Example: `jagcc game.jc --build out/game` or `python tools/jcbuild.py game.jc`
 Errors name the file and line (also inside an imported file), show the line and, for an unknown name, the closest
 known one: `game.jc:12: unknown name PAD_LFT`, `    did you mean PAD_LEFT?`.
 
-## Python tools (Python 3, no extra packages)
+## Python tools (Python 3.9 or newer, no extra packages)
 
 | Command | What it does |
 |---|---|

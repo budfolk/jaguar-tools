@@ -145,7 +145,7 @@ def main():
         pts, out, r, w = model_words(path, scale)
         words[name] = w
         text.append(jagobj.jc_text(name, path.name, pts, out, r))
-    (work / "models.jc").write_text("\n".join(text), encoding="utf-8", newline="\n")
+    (work / "models.jc").write_bytes("\n".join(text).encode())
     # the example's data must come from the OBJ files
     data = ""
     for m in ("field", "house", "tree"):
@@ -175,20 +175,18 @@ def main():
             text.append(jagobj.jc_text(name, m, pts, out, r))
     words["table"] = jagobj.table_words(maps, 64, 4)
     plain = (work / "models.jc").read_text(encoding="utf-8")
-    (work / "tmodels.jc").write_text(plain + "\n".join(text) + jagobj.table_text("tex", maps, 64, 4), encoding="utf-8",
-                                     newline="\n")
+    (work / "tmodels.jc").write_bytes((plain + "\n".join(text) + jagobj.table_text("tex", maps, 64, 4)).encode())
     jr = find_jagrun()
     total = 0
-    (work / "music_data.jc").write_text((EX / "music_data.jc").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    (work / "music_data.jc").write_bytes((EX / "music_data.jc").read_text(encoding="utf-8").encode())
     for run in list(SCENES) + list(TEXTURED) + [f"{s}_music" for s in SOUND] + [f"{s}_ahead" for s in AHEAD]:
         ahead = run.endswith("_ahead")
         sound = "_music" in run
         scene = run.removesuffix("_ahead").removesuffix("_music")
         tex, cam, objs = TEXTURED[scene] if scene in TEXTURED else (0,) + SCENES[scene]
         src = work / f"{run}.jc"
-        src.write_text(program(cam, objs, tex, "tmodels.jc" if scene in TEXTURED else "models.jc",
-                               sound, ahead), encoding="utf-8",
-                       newline="\n")
+        src.write_bytes((program(cam, objs, tex, "tmodels.jc" if scene in TEXTURED else "models.jc",
+                               sound, ahead)).encode())
         r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(src)], capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"cam3dcheck: {scene}: build failed\n" + r.stdout + r.stderr)
@@ -208,8 +206,8 @@ def main():
               f"{stats['clipped']} clipped, "
               f"{stats['near']} at the near plane)")
     # the example: the last picture of the flight
-    (work / "village.jc").write_text((EX / "village.jc").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
-    (work / "village_data.jc").write_text(data, encoding="utf-8", newline="\n")
+    (work / "village.jc").write_bytes((EX / "village.jc").read_text(encoding="utf-8").encode())
+    (work / "village_data.jc").write_bytes(data.encode())
     r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(work / "village.jc")], capture_output=True, text=True)
     if r.returncode:
         sys.exit("cam3dcheck: village.jc: build failed\n" + r.stdout + r.stderr)
@@ -225,11 +223,11 @@ def main():
     print(f"village.jc: last picture of the flight, all {SW * (SH - 1)} pixels equal to the model ({n} polygons, "
           f"{stats['clipped']} clipped, {stats['near']} at the near plane)")
     # the music of examples/street.jc must be the same with and without the camera's work on Jerry
-    (work / "street_data.jc").write_text(street, encoding="utf-8", newline="\n")
+    (work / "street_data.jc").write_bytes(street.encode())
     text = (EX / "street.jc").read_text(encoding="utf-8")
     wavs = []
     for name, t in (("street", text), ("street_quiet", text.replace("        cam_draw(p);\n", ""))):
-        (work / f"{name}.jc").write_text(t, encoding="utf-8", newline="\n")
+        (work / f"{name}.jc").write_bytes(t.encode())
         r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(work / f"{name}.jc")], capture_output=True, text=True)
         if r.returncode or "can drop out" in r.stdout:
             sys.exit(f"cam3dcheck: {name}.jc: build failed\n" + r.stdout + r.stderr)

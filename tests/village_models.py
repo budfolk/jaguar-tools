@@ -39,7 +39,7 @@ def write(name, verts, faces):
             lines.append(f"usemtl {mat}")
             cur = mat
         lines.append("f " + " ".join(str(i + 1) for i in idx))
-    (out / f"{name}.obj").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    (out / f"{name}.obj").write_bytes(("\n".join(lines) + "\n").encode())
 
 
 def house():
@@ -192,15 +192,15 @@ def write_textured(name, verts, uvs, faces):
             lines.append(f"usemtl {mat}")
             cur = mat
         lines.append("f " + " ".join(f"{i + 1}/{t + 1}" for i, t in cs))
-    (out / f"{name}.obj").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    (out / f"{name}.obj").write_bytes(("\n".join(lines) + "\n").encode())
 
 
 if __name__ == "__main__":
     out.mkdir(parents=True, exist_ok=True)
-    (out / "village.mtl").write_text(MTL, encoding="utf-8", newline="\n")
+    (out / "village.mtl").write_bytes(MTL.encode())
     for name, fn in (("house", house), ("tree", tree), ("field", field)):
         write(name, *fn())
-    (out / "street.mtl").write_text(STREET, encoding="utf-8", newline="\n")
+    (out / "street.mtl").write_bytes(STREET.encode())
     write_textured("cottage", *cottage())
     write_textured("crate", *crate_box())
     for name, fn, w, h in (("front", front, 64, 38), ("bricks", bricks, 64, 64), ("tiles", tiles, 64, 32),

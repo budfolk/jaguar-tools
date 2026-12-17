@@ -141,7 +141,7 @@ def main(argv=None):
     if isinstance(text, bytes):
         out.write_bytes(text)
     else:
-        out.write_text(text, encoding="utf-8", newline="\n")
+        out.write_bytes(text.encode())
     step = round(dst / real_rate(a.mix) * 65536)
     clipped = sum(1 for v in q if v in (-32768, 32767, 0, 255)) if a.gain > 1 else 0
     print(f"jagsnd: {src.name} {rate} Hz -> {out} ({len(q)} samples at {dst} Hz, {a.format}); "

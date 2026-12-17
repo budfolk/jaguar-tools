@@ -127,7 +127,7 @@ def build_and_run(work):
     print("table: jagmusic.py makes examples/music_data.jc again byte for byte")
     work.mkdir(parents=True, exist_ok=True)
     shutil.copy2(data, work / "music_data.jc")
-    (work / "music_check.jc").write_text(PROGRAM, encoding="utf-8", newline="\n")
+    (work / "music_check.jc").write_bytes(PROGRAM.encode())
     r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(work / "music_check.jc")], capture_output=True,
                        text=True)
     if r.returncode:
@@ -189,8 +189,8 @@ def check_mod(work):
     mod = work / "check.mod"
     mod.write_bytes(make_mod())
     song = read_mod(mod, 22050)
-    (work / "mod_data.jc").write_text(song.jc("tune", "check.mod"), encoding="utf-8", newline="\n")
-    (work / "mod_check.jc").write_text(MOD_PROGRAM, encoding="utf-8", newline="\n")
+    (work / "mod_data.jc").write_bytes(song.jc("tune", "check.mod").encode())
+    (work / "mod_check.jc").write_bytes(MOD_PROGRAM.encode())
     r = subprocess.run([sys.executable, str(HERE / "jcbuild.py"), str(work / "mod_check.jc")], capture_output=True,
                        text=True)
     if r.returncode:

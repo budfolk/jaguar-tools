@@ -769,7 +769,7 @@ def main():
     text = song.jc(name, src.name)
     out = Path(a.out) if a.out else src.with_name(src.stem + "_music.jc")
     if a.out or not a.wav:
-        out.write_text(text, encoding="utf-8", newline="\n")
+        out.write_bytes(text.encode())
         print(f"jagmusic: {out}: {name}, {len(song.inst)} instruments, {len(song.table()) * 4} bytes")
 
 

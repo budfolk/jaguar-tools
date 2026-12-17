@@ -355,7 +355,7 @@ def main(argv=None):
     if isinstance(text, bytes):
         out.write_bytes(text)
     else:
-        out.write_text(text, encoding="utf-8", newline="\n")
+        out.write_bytes(text.encode())
     extra = f", palette {len(pal)} colours" if pal else ""
     print(f"jagimg: {src.name} {w} x {h} -> {out} ({a.format}, {pw} x {h}{extra})")
 

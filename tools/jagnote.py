@@ -127,8 +127,7 @@ def main(argv=None):
         L[-1] = L[-1].rstrip(",")
         L.append("};")
     first = min(voices)
-    out.write_text("\n".join(L) + "\n" + PLAYER.replace("{name}", name).replace("{v}", str(first)), encoding="utf-8",
-                   newline="\n")
+    out.write_bytes(("\n".join(L) + "\n" + PLAYER.replace("{name}", name).replace("{v}", str(first))).encode())
     print(f"jagnote: {src.name} -> {out} (" + ", ".join(
         f"voice {v}: {len(n)} notes, {sum(x for _, x in n)} calls" for v, n in sorted(voices.items())) + ")")
 

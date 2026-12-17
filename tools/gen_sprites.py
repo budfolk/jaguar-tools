@@ -90,7 +90,7 @@ def write_data():
     for k in range(0, len(PAL), 8):
         lines.append("    " + ", ".join(f"${x:04X}" for x in PAL[k:k + 8]) + ("," if k + 8 < len(PAL) else "") + "\n")
     lines.append("};\n")
-    (COMP / "examples" / "sprite_kinds_data.jc").write_text("".join(lines), encoding="utf-8", newline="\n")
+    (COMP / "examples" / "sprite_kinds_data.jc").write_bytes("".join(lines).encode())
 
 
 def colour(v, bits, base):

@@ -2,6 +2,14 @@
 
 What changed in each version of the tools package, newest first. Every program shows its version with `--version`; `jagrun --check-update` tells whether a newer package exists.
 
+## 20261217-1602
+
+- New download: JagEmu for macOS, the emulator with its window as an app of its own, for macOS 13 or newer. Tested on an Intel Mac with macOS 13, not yet on Apple silicon.
+- Fixed: the Python tools, `jagnew.py` first of all, stopped with Python 3.9, the version Apple ships. They now run with Python 3.9 and newer.
+- Fixed: `starter/build.sh` did not find the tools on macOS and Linux. Without the emulator window, `run` plays 300 fields in jagrun and saves the last picture.
+- Emulator: a missing sound device no longer slows it down, and the sound comes back by itself.
+- Emulator: `--exact` and `--super` apply to that start only and are no longer saved.
+
 ## 20261217-1224
 
 - The emulator and jagrun play Jaguar CD images (`.cue`, `.cdi`), without a CD BIOS. All 22 images tested start. Changing discs while a game runs and the saved games of CD titles do not work yet.

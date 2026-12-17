@@ -73,7 +73,7 @@ def find_tools():
 TOOLS = find_tools()
 
 
-def tool(name):
+def tool(name, need=True):
     for d in (TOOLS / "bin", TOOLS / "build", TOOLS / "build" / "pkg" / "emu"):
         for e in (".exe", ""):
             if (d / (name + e)).is_file():
@@ -81,6 +81,8 @@ def tool(name):
     w = shutil.which(name)
     if w:
         return w
+    if not need:
+        return None
     sys.exit(f"{{name}} not found: set JAGTOOLS to the jaguar-tools folder")
 
 
@@ -129,9 +131,11 @@ def main():
     if cmd not in ("build", "run", "cart", "test"):
         sys.exit(__doc__)
     cof = build(cart=(cmd == "cart"))
-    if cmd == "run":
+    if cmd == "run" and tool("jagemu", need=False):
         subprocess.run([tool("jagemu"), str(cof)])
-    elif cmd == "test":
+    elif cmd in ("run", "test"):
+        if cmd == "run":
+            print("jagemu, the emulator window, is not in this package: running 300 fields without a window in jagrun")
         shot = B / "shot.png"
         r = subprocess.run([tool("jagrun"), str(cof), "--frames", "300", "--pad", "60:right", "--shot", str(shot)],
                            capture_output=True, text=True)
@@ -173,16 +177,16 @@ TASKS = """{
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "build", "type": "shell", "command": "python", "args": ["build.py"],
+      "label": "build", "type": "shell", "command": "{py}", "args": ["build.py"],
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": {
         "owner": "jagcc", "fileLocation": ["autoDetect", "${workspaceFolder}"],
         "pattern": { "regexp": "^(.+\\\\.(?:jc|c|h|s)):(\\\\d+):\\\\s+(.*)$", "file": 1, "line": 2, "message": 3 }
       }
     },
-    { "label": "run", "type": "shell", "command": "python", "args": ["build.py", "run"], "problemMatcher": [] },
-    { "label": "cart", "type": "shell", "command": "python", "args": ["build.py", "cart"], "problemMatcher": [] },
-    { "label": "test", "type": "shell", "command": "python", "args": ["build.py", "test"], "problemMatcher": [] }
+    { "label": "run", "type": "shell", "command": "{py}", "args": ["build.py", "run"], "problemMatcher": [] },
+    { "label": "cart", "type": "shell", "command": "{py}", "args": ["build.py", "cart"], "problemMatcher": [] },
+    { "label": "test", "type": "shell", "command": "{py}", "args": ["build.py", "test"], "problemMatcher": [] }
   ]
 }
 """
@@ -275,23 +279,22 @@ def main():
     jagimg.write_png(p / "assets" / "star.png", *star())
     blip(p / "assets" / "blip.wav")
     out = name if a.lang == "c" else "game"
+    win = os.name == "nt"
     try:
         rel = Path(os.path.relpath(ROOT, p)).as_posix()
     except ValueError:                  # another drive
         rel = ""
-    (p / "build.py").write_text(BUILD_PY.format(lang=a.lang, name=name, tools=str(ROOT), rel=rel), encoding="utf-8",
-                                newline="\n")
-    (p / "build.bat").write_text('@echo off\r\npython "%~dp0build.py" %*\r\n', encoding="ascii", newline="")
-    (p / "build.sh").write_text('#!/bin/sh\nexec python3 "$(dirname "$0")/build.py" "$@"\n', encoding="ascii",
-                                newline="\n")
+    (p / "build.py").write_bytes(BUILD_PY.format(lang=a.lang, name=name, tools=str(ROOT), rel=rel).encode())
+    (p / "build.bat").write_bytes('@echo off\r\npython "%~dp0build.py" %*\r\n'.encode("ascii"))
+    (p / "build.sh").write_bytes('#!/bin/sh\nexec python3 "$(dirname "$0")/build.py" "$@"\n'.encode("ascii"))
     what = "game in jc" if a.lang == "jc" else "game logic in C, picture and sound in jc"
-    (p / "README.md").write_text(README.format(name=name, what=what, out=out, files=FILES[a.lang], bot=BOT[a.lang]),
-                                 encoding="utf-8", newline="\n")
+    (p / "README.md").write_bytes(README.format(name=name, what=what, out=out, files=FILES[a.lang], bot=BOT[a.lang]).encode())
     (p / ".gitignore").write_text("build/\n", encoding="ascii")
     (p / ".vscode").mkdir()
-    (p / ".vscode" / "tasks.json").write_text(TASKS, encoding="utf-8", newline="\n")
-    print(f"jagnew: {p} ({what})\n  cd {p}\n  build.bat run     (start in the emulator)\n"
-          f"  build.bat cart    (cartridge image build\\{out}.j64)")
+    (p / ".vscode" / "tasks.json").write_bytes(TASKS.replace("{py}", "python" if win else "python3").encode())
+    sh, sep = ("build.bat", "\\") if win else ("sh build.sh", "/")
+    print(f"jagnew: {p} ({what})\n  cd {p}\n  {sh} run     (start in the emulator)\n"
+          f"  {sh} cart    (cartridge image build{sep}{out}.j64)")
 
 
 if __name__ == "__main__":
